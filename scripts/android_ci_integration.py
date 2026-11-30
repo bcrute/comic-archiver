@@ -178,6 +178,10 @@ def run(app, tests, manifest):
                     if 'Success' not in checked(label + '.json', [*prefix, 'shell', 'pm', 'clear', TARGET], timeout=30)['tail']:
                         raise RuntimeError('Paid fixture reset failed')
 
+                name = 'nativeDiscoveryFollowsTheActualProvidedPagerAndFreeFilter'
+                instrument_paid(name, secrets.token_hex(16), name)
+                clear_target('clear-after-public-catalog')
+
                 name = 'finishedRoundNamesPartialAccountList'
                 instrument_paid(name, secrets.token_hex(16), name)
                 picture = subprocess.check_output([*prefix, 'exec-out', 'run-as', TARGET, 'cat',

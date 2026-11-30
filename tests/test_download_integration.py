@@ -226,6 +226,29 @@ class DownloadIntegrationTests(unittest.TestCase):
         self.assertFalse(any(path in ('/episode/82','/episode/83','/episode/92') for _,path in self.adapter.transport.calls))
         self.assertEqual(verify(self.library, decode_images=True), [])
 
+    def test_list_link_without_an_id_is_resolved_before_checking_the_public_catalog(self):
+        events = []
+        def listed(category):
+            cards = [dict(source_series_id=None, title='Account display title', source_url='https://tapas.io/series/comic/info')] if category == 'subscribed' else []
+            return dict(authenticated=True, membership_verified=True, scope=category, complete=True, series=cards)
+        def identity(slug):
+            events.append(('identity', slug))
+            return {'source_series_id': '42', 'title': 'Comic'}
+        original = self.adapter.catalog_document
+        def catalog_document(url, limit):
+            events.append(('catalog', url))
+            return original(url, limit)
+        self.adapter.inspect_library = listed
+        self.adapter.series_identity = identity
+        self.adapter.catalog_document = catalog_document
+        self.start()
+        self.assertEqual(self.drive()['status'], 'finished', self.last_response)
+        self.assertEqual(events[0], ('identity', 'comic'))
+        self.assertEqual(events.count(('identity', 'comic')), 1)
+        with Inventory(self.library, read_only=True) as inv:
+            self.assertIn('subscribed', inv.db.execute("SELECT provenance FROM series WHERE id='42'").fetchone()[0])
+            self.assertEqual(inv.db.execute("SELECT COUNT(*) FROM catalog_list_matches").fetchone()[0], 1)
+
     def test_go_at_the_fast_speed_saves_the_whole_account_comic_and_novel(self):
         self.go('fast')
 

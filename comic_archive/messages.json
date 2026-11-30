@@ -490,7 +490,7 @@
  "downloads.ready_to_save": "Ready to save",
  "downloads.recent": "Recent",
  "downloads.saved_available_items_account_coverage_is": "Saved available items; account coverage is not verified.",
- "downloads.saving_starts_once_every_list_is": "Saving starts once every list is read, so nothing is missed. A large library takes a few minutes.",
+ "downloads.saving_starts_once_every_list_is": "Checking your series and their available episodes. A first catalog check can take a long time.",
  "downloads.saving_your_episodes": "Saving your episodes",
  "downloads.series_found_in_this_list": "{series} series found in this list",
  "downloads.start_all": "Start all",

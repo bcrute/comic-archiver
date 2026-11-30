@@ -89,7 +89,8 @@ Unknown type can include free episodes when the provider cannot identify their
 type, so deselect that category as well for confirmed paid series only.
 
 With **Free** selected, a fresh Tapas Start discovers series from the comic and novel sitemaps
-and the public directories, including Community and Mature. It resumes interrupted catalog checks.
+and the public directories, including Community and Mature. The app starts with the user’s lists and
+purchase history, reuses exact series links when it finds them in the sitemap, and resumes interrupted checks.
 A series can be marked paid and still offer free episodes. The app checks the episode listings
 for access before downloading.
 

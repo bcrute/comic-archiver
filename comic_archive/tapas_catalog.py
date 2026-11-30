@@ -88,7 +88,44 @@ def shelf(read, source, page):
         raise MetadataError('Tapas returned an unverified public catalog page.') from None
 
 
+def list_matches_table(db):
+    db.execute('CREATE TABLE IF NOT EXISTS catalog_list_matches '
+               '(url TEXT PRIMARY KEY, round_id TEXT NOT NULL, series_id TEXT)')
+
+
+def remember_list_link(db, round_id, url, key):
+    """Use the exact link and ID observed together in this account's signed-in list."""
+    if not round_id or not isinstance(url, str) or not observed_id(key):
+        return
+    url = url.removesuffix('/info')
+    match = SERIES.fullmatch(url)
+    if not match or match[1].isdigit():
+        return
+    list_matches_table(db)
+    with db:
+        db.execute('INSERT INTO catalog_list_matches VALUES (?,?,?) ON CONFLICT(url) DO UPDATE SET '
+                   'series_id=CASE WHEN round_id<>excluded.round_id OR series_id=excluded.series_id '
+                   'THEN excluded.series_id END, round_id=excluded.round_id', (url, round_id, key))
+
+
+def account_candidates(inventory, round_id, all_series):
+    """Finish the account's known series before following unassociated catalog URLs."""
+    row = inventory.db.execute("SELECT value FROM settings WHERE key='catalog_account_checked'").fetchone()
+    if row and row[0] == round_id:
+        return None
+    origins = ('subscribed', 'updated', 'recent', 'free_episodes', 'wait_until_free',
+               'transaction_history', 'selected_series')
+    conditions = ' OR '.join('instr(s.provenance,?)>0' for _ in origins)
+    # A list task can already have checked some series and closed its scan cycle.
+    ids = {r[0] for r in inventory.db.execute(
+        'SELECT s.id FROM series s LEFT JOIN series_scans sc ON sc.series_id=s.id WHERE (' + conditions + ') '
+        'AND (sc.observed_at IS NULL OR julianday(?) IS NULL OR julianday(sc.observed_at)<julianday(?))',
+        (*map(json.dumps, origins), round_id, round_id))}
+    return [s for s in inventory.scan_candidates(all_series=all_series) if s['id'] in ids]
+
+
 def prepare(db, round_id):
+    list_matches_table(db)
     db.execute('CREATE TABLE IF NOT EXISTS catalog_sources (source TEXT PRIMARY KEY, page INTEGER DEFAULT 0, '
                'total INTEGER, done INTEGER DEFAULT 0, partial INTEGER DEFAULT 0)')
     db.execute('CREATE TABLE IF NOT EXISTS catalog_links (url TEXT PRIMARY KEY, modified TEXT, done INTEGER DEFAULT 0)')
@@ -152,6 +189,16 @@ def reconcile(adapter, inventory, round_id, check, *, steps=8):
                         db.executemany('INSERT OR IGNORE INTO catalog_sources(source) VALUES (?)', [(u,) for u, _ in links])
                     else:
                         db.executemany('INSERT OR IGNORE INTO catalog_links(url,modified) VALUES (?,?)', links)
+                        # A card can identify the exact published URL even when its display title differs.
+                        db.execute('DELETE FROM catalog_identities WHERE url IN (SELECT url FROM catalog_list_matches '
+                                   'WHERE round_id=? AND series_id IS NULL)', (round_id,))
+                        db.execute('INSERT OR REPLACE INTO catalog_identities SELECT l.url,l.modified,m.series_id '
+                                   'FROM catalog_links l JOIN catalog_list_matches m ON m.url=l.url '
+                                   'JOIN series s ON s.id=m.series_id WHERE l.done=0 AND m.round_id=?', (round_id,))
+                        matched = (' FROM catalog_links l JOIN catalog_list_matches m ON m.url=l.url '
+                                   'JOIN series s ON s.id=m.series_id WHERE l.done=0 AND m.round_id=?')
+                        db.execute("INSERT OR IGNORE INTO catalog_seen SELECT 'sitemap',s.id" + matched, (round_id,))
+                        db.execute('UPDATE catalog_links SET done=1 WHERE url IN (SELECT l.url' + matched + ')', (round_id,))
                         # An unchanged sitemap can contain tens of thousands of known slugs.
                         # Reuse their verified IDs in this transaction. Episode access is checked separately.
                         known = (' FROM catalog_links l JOIN catalog_identities c ON c.url=l.url AND c.modified=l.modified '

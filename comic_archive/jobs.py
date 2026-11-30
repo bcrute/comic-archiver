@@ -765,6 +765,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                 identity = inventory.known_series_link(url) or adapter.series_identity(match[1])
                 inventory.observe(identity['source_series_id'],identity['title'],[],'transaction_history')
                 inventory.remember_series_link(url,identity['source_series_id'])
+        priority_candidates = None
         for category in (categories if refresh_lists else []):
             budget.check()
             job_progress(inventory.root,run_id,phase='account_list',category=category)
@@ -772,21 +773,52 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                 from . import download_selection, tapas_catalog
                 if provider != sites.DEFAULT:
                     raise ArchiveError('Public catalog discovery requires Tapas.')
-                if download_selection.read(inventory.db)['free']:
-                    reading_lists.append(tapas_catalog.reconcile(adapter, inventory, catalog_round or run_id, budget.check))
+                from .purchase_history import pending as history_pending
+                scope = catalog_round or run_id
+                free = download_selection.read(inventory.db)['free']
+                if catalog_round and free:
+                    priority_candidates = tapas_catalog.account_candidates(inventory, scope, all_series)
+                if free and not priority_candidates and not history_pending(inventory):
+                    if priority_candidates is not None:
+                        with inventory.db:
+                            inventory.db.execute("INSERT OR REPLACE INTO settings VALUES ('catalog_account_checked',?)", (scope,))
+                    priority_candidates = None
+                    reading_lists.append(tapas_catalog.reconcile(adapter, inventory, scope, budget.check))
                 else:
                     reading_lists.append(dict(category=category, catalog_pending=True, complete=False, observed_series_count=0))
                 continue
             library_series = set()
             library_page_count = 0
+            resolved_cards = {}
+            def observe_card(item):
+                key, url, title = item.get('source_series_id'), item.get('source_url'), item['title']
+                if provider == sites.DEFAULT and isinstance(url, str):
+                    from . import tapas_catalog
+                    match = tapas_catalog.SERIES.fullmatch(url.removesuffix('/info'))
+                    if key is None and match:
+                        if url not in resolved_cards:
+                            budget.check()
+                            try:
+                                resolved_cards[url] = adapter.series_identity(match[1])
+                            except ArchiveError as error:
+                                if stops_the_step(error):
+                                    raise
+                                resolved_cards[url] = {}
+                        key = resolved_cards[url].get('source_series_id')
+                        title = resolved_cards[url].get('title', title)
+                    if key is not None:
+                        tapas_catalog.remember_list_link(inventory.db, history_round, url, key)
+                if key is not None:
+                    inventory.observe(key, title, [], category)
+                return key
             def library_checkpoint(value, category=category, library_series=library_series):
                 nonlocal library_page_count
                 if value.get('authenticated') is not True or value.get('membership_verified') is not True or value.get('scope')!=category:
                     raise MetadataError('The account reading-list checkpoint scope was not verified.')
                 for item in value['series']:
-                    if item.get('source_series_id') is not None:
-                        inventory.observe(item['source_series_id'],item['title'],[],category)
-                        library_series.add(item['source_series_id'])
+                    key = observe_card(item)
+                    if key is not None:
+                        library_series.add(key)
                 library_page_count += 1
                 job_progress(inventory.root,run_id,phase='account_list',category=category,
                              reading_list_page_count=library_page_count,
@@ -809,12 +841,10 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                     raise MetadataError("The account reading-list scope was not verified.")
                 complete = library.get('complete') is True
                 for item in library["series"]:
-                    key = item['source_series_id']
+                    key = observe_card(item)
                     observed.add(key or item.get('source_url'))
                     if key is None:
                         complete = False
-                    else:
-                        inventory.observe(key, item['title'], [], category)
                 # Repeated titles at a page boundary can push an unseen series onto
                 # a page already read. Keep both passes' finds and retry only once.
                 if (attempt or complete or library.get('boundary_observed') is not True
@@ -825,7 +855,8 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                                   'boundary_observed': library.get('boundary_observed') is True,
                                   'complete': complete,
                                   'observed_series_count': len(observed)})
-        candidates = inventory.scan_candidates(scan_limit, all_series=all_series)
+        candidates = (inventory.scan_candidates(scan_limit, all_series=all_series) if priority_candidates is None
+                      else priority_candidates[:scan_limit])
         scan_counts['series_check_target_count'] = len(candidates)
         set_aside_streak = []
         def series_checkpoint(series_id, held=False):
@@ -927,7 +958,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             # Nothing else was left for this step to do, so the page's own error is the step's.
             raise history_skipped[0]
         from .purchase_history import pending as history_pending
-        if not history_pending(inventory):
+        if not history_pending(inventory) and not any(r.get('catalog_pending') for r in reading_lists):
             inventory.finish_scan_cycle(all_series=all_series)
     def refresh(inventory, budget, run_id):
         # Establish the persistent cycle before list pagination can exhaust

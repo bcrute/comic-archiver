@@ -40,6 +40,24 @@ class PublicCatalog(unittest.TestCase):
                 self.assertTrue(catalog.reconcile(adapter, inv, 'later', lambda: None, steps=20)['complete'])
                 self.assertEqual(adapter.sitemap_identity.call_count, 2)
 
+    def test_account_links_match_without_a_series_request_and_conflicting_editions_are_resolved(self):
+        with tempfile.TemporaryDirectory() as folder, Inventory(Path(folder)/'Library') as inv:
+            adapter = Mock()
+            adapter.catalog_document.side_effect = document
+            for key in ('42', '43'):
+                inv.observe(key, 'Same cover title', [], 'subscribed')
+            inv.observe('99', 'Elsewhere', [], 'public_catalog')
+            self.assertEqual({r['id'] for r in catalog.account_candidates(inv, 'round', True)}, {'42', '43'})
+            catalog.remember_list_link(inv.db, 'round', catalog.HOME + 'series/comic/info', '42')
+            catalog.remember_list_link(inv.db, 'round', catalog.HOME + 'series/novel', '43')
+            self.assertTrue(catalog.reconcile(adapter, inv, 'round', lambda: None, steps=20)['complete'])
+            adapter.sitemap_identity.assert_not_called()
+            catalog.remember_list_link(inv.db, 'later', catalog.HOME + 'series/novel', '42')
+            catalog.remember_list_link(inv.db, 'later', catalog.HOME + 'series/novel', '43')
+            adapter.sitemap_identity.return_value = {'source_series_id':'43', 'title':'Correct edition'}
+            self.assertTrue(catalog.reconcile(adapter, inv, 'later', lambda: None, steps=20)['complete'])
+            adapter.sitemap_identity.assert_called_once_with('novel')
+
     def test_repeated_series_and_unrecognized_sitemap_urls_keep_coverage_partial(self):
         with tempfile.TemporaryDirectory() as tmp, Inventory(Path(tmp)/'Library') as inv:
             adapter = Mock()
