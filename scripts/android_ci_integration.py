@@ -165,6 +165,12 @@ def run(app, tests, manifest):
                                          timeout=20, keep_bytes=32000)
                         if details['returncode'] == 0:
                             save(label + '-diagnostic.json', details)
+                        if name == 'finishedRoundNamesPartialAccountList':
+                            for filename in ('timeout.png', 'timeout-hierarchy.xml', 'discovery-card.json'):
+                                record = subprocess.run([*prefix, 'exec-out', 'run-as', TARGET, 'cat',
+                                                         'files/integration-code/' + filename], capture_output=True, timeout=30)
+                                if record.returncode == 0:
+                                    (artifacts / filename).write_bytes(record.stdout)
                         raise RuntimeError('Android library journey failed: ' + label)
                     checked(label + '-stop.json', [*prefix, 'shell', 'am', 'force-stop', TARGET], timeout=30)
 

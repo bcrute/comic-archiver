@@ -66,6 +66,10 @@ class BetaJourneyTest {
     private fun captureFailure(label: String) {
         // This Application refuses real devices/accounts. Keep the genuine
         // controller/worker/network observation before instrumentation exits.
+        if (label == "refreshed partial Tapas card" || label.contains("incomplete Recent list")) {
+            save("discovery-card.json", JSONObject(app.bridge.dispatch("site_cards", JSONObject()
+                .put("base_root", app.workspace.base.absolutePath).put("shown", "tapas").put("signed_in", true).toString())))
+        }
         save("timeout.json", JSONObject().put("waiting_for", label)
             .put("sign_in", app.controller.state.value.signIn.toString())
             .put("download", app.controller.state.value.download.toString())
@@ -436,12 +440,21 @@ class BetaJourneyTest {
 
     @Test fun finishedRoundNamesPartialAccountList() {
         FixtureSafety.requireEmulator()
-        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+        ActivityScenario.launch(MainActivity::class.java).use {
             click("Sign in to Tapas")
             nativeClick(By.text("Sign in to fixture"), "Fixture sign-in", 20_000)
-            await("fixture sign-in") { app.controller.state.value.signIn is SignInState.SignedIn }
+            await("fixture sign-in and settings") {
+                val state = app.controller.state.value
+                state.signIn is SignInState.SignedIn && state.settings != null && !state.settingsBusy && !state.siteBusy
+            }
             app.fixture().callAttr("seed_partial_list_receipt", app.workspace.root.absolutePath)
-            activity.recreate()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { app.controller.listPreference("tapas", "files") }
+            await("refreshed partial Tapas card") {
+                app.controller.state.value.siteCards.firstOrNull { it.site == "tapas" }?.rows?.any {
+                    it.warning && it.value.contains("Incomplete sources: Recent")
+                } == true
+            }
+            click("Downloads")
             click(By.textContains("Incomplete sources: Recent"), "incomplete Recent list")
             assertTrue(device.takeScreenshot(evidence.resolve("partial-account-list.png")))
             assertEquals(0, observe().getInt("asset_requests"))
