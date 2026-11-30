@@ -87,6 +87,7 @@ def state(inventory):
                 or any(type(value.get(key)) is not int or value[key] < 0 for key in ('pages', 'discovered', 'unresolved'))
                 or type(value.get('unresolved_rows', 0)) is not int or value.get('unresolved_rows', 0) < 0
                 or type(value.get('page_retry_exhausted', False)) is not bool
+                or type(value.get('history_gap_seen', False)) is not bool
                 or type(value.get('repeated_rows_seen', False)) is not bool
                 or value.get('terminal_status') not in {None, 'partial', 'checked'} or value.get('code') not in CODES):
             raise ValueError
@@ -267,8 +268,15 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20):
                 value.update(status='partial', code='history_view_unverified')
                 break
             found, identifiers = page.get('links'), page.get('record_ids')
+            # A page may have no recognizable rows even though the signed-in pager
+            # offers an older page. Retry once, then keep looking without certifying
+            # the skipped page. Never synthesize a continuation from its index.
+            unreadable = identifiers == [] and page.get('empty_verified') is not True
+            skip_rows = (unreadable and found == [] and value.get('status') == 'partial'
+                         and value.get('last_failure', {}).get('reason') == 'page_records_unverified'
+                         and page.get('next_cursor') is not None and page.get('boundary_verified') is False)
             if (not isinstance(found, list) or len(found) > 1000 or any(not isinstance(url, str) or not LINK.fullmatch(url) for url in found)
-                    or not isinstance(identifiers, list) or (not identifiers and page.get('empty_verified') is not True)
+                    or not isinstance(identifiers, list) or (unreadable and not skip_rows)
                     or len(identifiers) > 1000
                     or any(not isinstance(key, str) or not key or len(key) > 200 for key in identifiers)):
                 LOG.info('purchase history: page_read=unverified reason=page_records_unverified '
@@ -319,6 +327,11 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20):
                     # unverified continuation or treat a cap as the boundary.
                     cursor = None
                     page = page | {'boundary_verified': False}
+            if skip_rows:
+                if cursor is None:
+                    _unverified_page(value, 'continuation_unverified')
+                    break
+                value['history_gap_seen'] = True
             missing = page.get('unresolved_rows', 0)
             if type(missing) is not int or missing < 0 or missing > len(identifiers):
                 raise MetadataError('History returned an invalid unresolved-row count.')
@@ -337,7 +350,9 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20):
             pages_read += 1
             value['discovered'] += inserted
             if page.get('boundary_verified') is True and cursor is None:
-                if value.get('repeated_rows_seen'):
+                if value.get('history_gap_seen'):
+                    value.update(status='partial', code='history_rows_unverified', page_retry_exhausted=True)
+                elif value.get('repeated_rows_seen'):
                     value.update(status='partial', code='history_page_repeated')
                 else:
                     value.update(status='checked', code=None)

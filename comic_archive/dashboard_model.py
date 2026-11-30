@@ -514,6 +514,11 @@ def download_choice(account):
     return say('window.download_value', value=value), '\n'.join(f'{LABELS[key]}: {HELP[key]}' for key in TYPES if chosen.get(key))
 
 
+def _list_names():
+    return {'unlocked': say('downloads.bought'), 'subscribed': say('downloads.subscribed'), 'updated': say('downloads.updated'), 'recent': say('downloads.recent'),
+                  'free_episodes': say('downloads.free_episodes'), 'wait_until_free': say('downloads.wait_until_free')}
+
+
 def card_summary(s=None, v=None):
     """Stable dashboard facts, including estimates; internal step counters stay in diagnostics."""
     if s is None or v is None:
@@ -539,6 +544,16 @@ def card_summary(s=None, v=None):
         else:
             text, label = say('dashboard.checking_and_saving_your_episodes'), say('downloads.working')
         facts[say('dashboard.status')].update(value=text, warning=tone == 'warning')
+    elif (v['state'] == say('dashboard.needs_attention') and
+          (account.get('status') == 'finished' or account.get('episode_list_ready')) and
+          (account.get('lists') or {}).get('partial')):
+        names = _list_names()
+        sources = [names[key] for key in account['lists']['partial'] if key in names]
+        if s.site() == 'Tapas' and (account.get('purchase_history') or {}).get('status') != 'checked':
+            sources.append(say('dashboard.purchase_history'))
+        facts[say('dashboard.status')].update(
+            value=say('dashboard.incomplete_sources', sources=', '.join(sources)), warning=True)
+        label, tone = say('dashboard.needs_attention'), 'warning'
     elif account.get('status') == 'stopped' and not v['allow_visible'] and v['state'] == say('dashboard.paused'):
         facts[say('dashboard.status')].update(value=say('dashboard.paused'))
     elif account.get('status') == 'finished' and v['state'] == say('dashboard.finished'):
@@ -705,8 +720,7 @@ def view(s, now):
     cannot_save = number(audit.get('unsupported_recorded_accessible_episode_count'))
     missing = max(0, number(audit.get('missing_recorded_accessible_episode_count')) - cannot_save)
     lists = account.get('lists') if isinstance(account.get('lists'), dict) else {}
-    list_names = {'unlocked': say('downloads.bought'), 'subscribed': say('downloads.subscribed'), 'updated': say('downloads.updated'), 'recent': say('downloads.recent'),
-                  'free_episodes': say('downloads.free_episodes'), 'wait_until_free': say('downloads.wait_until_free')}
+    list_names = _list_names()
     list_phase = running and account.get('phase') == 'lists'
     active = list_names.get(lists.get('current'))
     counts = status.get('episodes_by_status') or {}
@@ -878,6 +892,9 @@ def heading(s, worker, running, signing_in, batch_running, needs_login, disconne
                 title, label = say('dashboard.getting_episode_list'), say('dashboard.checking_series')
             if waiting:
                 title, label, tone = say('dashboard.waiting_for_a_progress_update'), say('dashboard.waiting'), 'warning'
+        elif ((account.get('status') == 'finished' or account.get('episode_list_ready'))
+              and (account.get('lists') or {}).get('partial')):
+            title, label, tone = say('dashboard.incomplete_account_lists'), say('dashboard.needs_attention'), 'warning'
         elif account.get('status') == 'stopped' and account.get('episode_list_ready'):
             title = say('dashboard.partial_episode_list') if account.get('episode_list_partial') else say('dashboard.episode_list_ready')
             label, tone = say('downloads.ready'), 'success'

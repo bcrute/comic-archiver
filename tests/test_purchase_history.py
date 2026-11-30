@@ -275,6 +275,21 @@ class PurchaseHistoryTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in self.adapter.purchase_history_page.call_args_list],
                          [None, self.cursor, self.cursor])
 
+    def test_unreadable_rows_with_verified_next_still_find_older_purchases(self):
+        missing = self.page([], [], cursor=self.cursor)
+        self.adapter.purchase_history_page.side_effect = [
+            missing, missing, self.page([self.older], ['b'], boundary=True, index=1)]
+        for expected in ('partial', 'pending', 'partial'):
+            with self.store() as inventory:
+                result = purchase_history.reconcile(self.adapter, inventory, 'round', lambda: None, pages=1)
+                self.assertEqual(result['status'], expected)
+        with self.store() as inventory:
+            self.assertFalse(purchase_history.pending(inventory))
+            self.assertEqual(result['code'], 'history_rows_unverified')
+            self.assertIsNotNone(inventory.db.execute("SELECT 1 FROM series WHERE id='2'").fetchone())
+        self.assertEqual([call.args[0] for call in self.adapter.purchase_history_page.call_args_list],
+                         [None, None, self.cursor])
+
     def test_a_page_that_remains_unverified_is_set_aside_after_one_retry(self):
         self.adapter.purchase_history_page.side_effect = MetadataError('Unverified rows')
         with self.store() as inventory:

@@ -1241,10 +1241,13 @@ def status(session, library=Path('Library')):
     if task is not None and task['kind'] in ('download', 'probe') and result['phase'] != 'existing_backlog':
         result['phase'] = 'archive'
     result['lists'] = {'checked': len(read), 'total': len(categories), 'since_start': value['steps_since_start']}
+    partial_lists = [category for category in read if rows[category]['complete'] != 1]
+    if partial_lists and value['status'] in ('finished', 'stopped'):
+        result['lists']['partial'] = partial_lists
     if value['list_only']:
         result['list_only'] = True
         result['episode_list_ready'] = stage == 'archive' and value['status'] == 'stopped'
-        result['episode_list_partial'] = any(rows[category]['complete'] != 1 for category in read)
+        result['episode_list_partial'] = bool(partial_lists)
     if stage == 'lists' and len(read) < len(categories):
         result['lists']['current'] = next(c for c in categories if c not in read)
     if value['status'] == 'held':
@@ -1278,6 +1281,8 @@ def status(session, library=Path('Library')):
             purchase = {'status': 'partial', 'code': 'history_checkpoint_unreadable'}
         if purchase:
             result['purchase_history'] = purchase
+            if result.get('episode_list_ready') and purchase.get('status') != 'checked':
+                result['episode_list_partial'] = True
     result['outstanding'] = task['task_id'] if task else None
     return result
 

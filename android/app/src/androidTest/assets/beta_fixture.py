@@ -394,3 +394,17 @@ def upgrade_selected(root, series_id):
 
     with Inventory(Path(root) / 'Library', read_only=True) as inventory:
         return comic_selection.includes(comic_selection.read(inventory.db), series_id)
+
+def seed_partial_list_receipt(root):
+    """A finished file round whose Recent list returned a partial page."""
+    from pathlib import Path
+    from comic_archive import download_control
+    library = Path(root) / 'Library'
+    session = library.parent / '.comic-session'
+    def seed(db, value, worker):
+        now = download_control._stamp()
+        db.execute("INSERT OR REPLACE INTO state (id,status,stage,round_started_at,stretch_started_at,updated_at) "
+                   "VALUES (1,'finished','finished',?,?,?)", (now, now, now))
+        for category in download_control.lists(session):
+            db.execute('INSERT OR REPLACE INTO lists VALUES (?,?,?,?)', (category, now, int(category != 'recent'), 1))
+    download_control._transaction(session, library, seed, create=True, require_queue=False)

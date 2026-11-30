@@ -159,10 +159,13 @@ class BetaJourneyTest {
         val destination = mapOf("Downloads" to "nav-saving", "Library" to "nav-library", "Settings" to "nav-settings",
             "Sign in to Tapas" to "card-action-tapas", "Start saving" to "card-action-tapas")[text]
         val selector = if (destination != null) By.res(destination) else By.text(text)
+        click(selector, text)
+    }
+    private fun click(selector: BySelector, label: String, before: (UiObject2) -> Unit = {}) {
         repeat(8) {
             // Wait for Compose's accessibility publication before scrolling.
             // A label may be a non-clickable child: click its real bounds.
-            if (clickIfPresent(selector)) return
+            if (clickIfPresent(selector, before = before)) return
             try {
                 device.findObjects(By.scrollable(true)).maxByOrNull { it.visibleBounds.height() }
                     ?.scroll(Direction.DOWN, 0.7f)
@@ -170,7 +173,7 @@ class BetaJourneyTest {
                 // Re-query the current scroll container on the next iteration.
             }
         }
-        nativeClick(selector, text, 1_500) // Include the final scroll's result.
+        nativeClick(selector, label, 1_500, before) // Include the final scroll's result.
     }
     private fun startSaving() {
         // The site's own card starts it, as on the desktop.
@@ -428,6 +431,20 @@ class BetaJourneyTest {
                 InstrumentationRegistry.getInstrumentation().runOnMainSync { app.controller.pause() }
                 app.fixture().callAttr("release_transfer")
             }
+        }
+    }
+
+    @Test fun finishedRoundNamesPartialAccountList() {
+        FixtureSafety.requireEmulator()
+        ActivityScenario.launch(MainActivity::class.java).use { activity ->
+            click("Sign in to Tapas")
+            nativeClick(By.text("Sign in to fixture"), "Fixture sign-in", 20_000)
+            await("fixture sign-in") { app.controller.state.value.signIn is SignInState.SignedIn }
+            app.fixture().callAttr("seed_partial_list_receipt", app.workspace.root.absolutePath)
+            activity.recreate()
+            click(By.textContains("Incomplete sources: Recent"), "incomplete Recent list")
+            assertTrue(device.takeScreenshot(evidence.resolve("partial-account-list.png")))
+            assertEquals(0, observe().getInt("asset_requests"))
         }
     }
 

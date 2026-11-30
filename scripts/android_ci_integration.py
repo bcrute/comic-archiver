@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import subprocess
 import zipfile
 import urllib.request
 
@@ -154,6 +155,29 @@ def run(app, tests, manifest):
                 cleared = checked('clear-owned-fixture.json', [*prefix, 'shell', 'pm', 'clear', TARGET], timeout=30)
                 if 'Success' not in cleared['tail']:
                     raise RuntimeError('Independent fixture reset failed')
+                def instrument_paid(name, token, label, test_class='BetaJourneyTest'):
+                    result = checked(label + '.json', [*prefix, 'shell', 'am', 'instrument', '-w', '-r',
+                        '-e', 'class', f'{TARGET}.integration.{test_class}#{name}', '-e', 'disposable_emulator', 'true',
+                        '-e', 'run_token', token, TARGET + '.test/' + TARGET + '.integration.BetaTestRunner'],
+                        timeout=480, keep_bytes=32000)
+                    if 'OK (1 test)' not in result['tail'] or 'INSTRUMENTATION_CODE: -1' not in result['tail']:
+                        details = runner([*prefix, 'shell', 'run-as', TARGET, 'cat', 'files/integration-code/timeout.json'],
+                                         timeout=20, keep_bytes=32000)
+                        if details['returncode'] == 0:
+                            save(label + '-diagnostic.json', details)
+                        raise RuntimeError('Android library journey failed: ' + label)
+                    checked(label + '-stop.json', [*prefix, 'shell', 'am', 'force-stop', TARGET], timeout=30)
+
+                def clear_target(label):
+                    if 'Success' not in checked(label + '.json', [*prefix, 'shell', 'pm', 'clear', TARGET], timeout=30)['tail']:
+                        raise RuntimeError('Paid fixture reset failed')
+
+                name = 'finishedRoundNamesPartialAccountList'
+                instrument_paid(name, secrets.token_hex(16), name)
+                picture = subprocess.check_output([*prefix, 'exec-out', 'run-as', TARGET, 'cat',
+                                                   'files/integration-code/partial-account-list.png'], timeout=30)
+                (artifacts / 'partial-account-list.png').write_bytes(picture)
+                clear_target('clear-after-partial-account-list')
                 return beta.run(adb, serial, avd_name, test_apk, output, runner)
             finally:
                 logs = runner([*prefix, 'logcat', '-d', '-t', '600'], timeout=30, keep_bytes=90000)

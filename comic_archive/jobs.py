@@ -780,19 +780,32 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                              reading_list_page_count=library_page_count,
                              observed_library_series_count=len(library_series))
                 budget.check()
-            if getattr(adapter,'supports_library_checkpoint',False) is True:
-                library = adapter.inspect_library(category=category,on_page=library_checkpoint)
-            else:
-                library = adapter.inspect_library(category=category)
-            if library.get("authenticated") is not True or library.get("membership_verified") is not True or library.get("scope") != category:
-                raise MetadataError("The account reading-list scope was not verified.")
-            for item in library["series"]:
-                if item.get("source_series_id") is not None:
-                    inventory.observe(item["source_series_id"], item["title"], [], category)
+            observed = set()
+            for attempt in range(2):
+                if getattr(adapter,'supports_library_checkpoint',False) is True:
+                    library = adapter.inspect_library(category=category,on_page=library_checkpoint)
+                else:
+                    library = adapter.inspect_library(category=category)
+                if library.get("authenticated") is not True or library.get("membership_verified") is not True or library.get("scope") != category:
+                    raise MetadataError("The account reading-list scope was not verified.")
+                complete = library.get('complete') is True
+                for item in library["series"]:
+                    key = item['source_series_id']
+                    observed.add(key or item.get('source_url'))
+                    if key is None:
+                        complete = False
+                    else:
+                        inventory.observe(key, item['title'], [], category)
+                # Repeated titles at a page boundary can push an unseen series onto
+                # a page already read. Keep both passes' finds and retry only once.
+                if (attempt or complete or library.get('boundary_observed') is not True
+                        or not library.get('duplicate_series_on_later_pages')):
+                    break
+                budget.check()
             reading_lists.append({'category': category,
                                   'boundary_observed': library.get('boundary_observed') is True,
-                                  'complete': library.get('complete') is True,
-                                  'observed_series_count': len(library['series'])})
+                                  'complete': complete,
+                                  'observed_series_count': len(observed)})
         candidates = inventory.scan_candidates(scan_limit, all_series=all_series)
         scan_counts['series_check_target_count'] = len(candidates)
         set_aside_streak = []

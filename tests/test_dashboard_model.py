@@ -453,6 +453,16 @@ class CardSummaryTests(unittest.TestCase):
         self.assertEqual(fields(model.card_summary(s, v))['Status'][0], 'Partial episode list ready')
         self.assertEqual(action(v), ('go', 'Start', True))
 
+    def test_finished_download_names_partial_lists_even_with_checked_history(self):
+        s = state(account=account(status='finished', purchase_history={'status': 'checked'},
+                                  lists={'partial': ['recent', 'free_episodes']}))
+        summary = model.card_summary(s, model.view(s, NOW))
+        self.assertEqual(summary['state'], 'Needs attention')
+        message, warning = fields(summary)['Status'][:2]
+        self.assertIn('Recent', message)
+        self.assertIn('Free episodes', message)
+        self.assertTrue(warning)
+
     def test_simple_cards_keep_real_errors_and_incomplete_completion_visible(self):
         cases = [
             (state(account=account(status='stopped')), 'Paused'),

@@ -72,6 +72,24 @@ class AccountAdapter:
 
 
 class JobTests(unittest.TestCase):
+    def test_shifted_list_keeps_both_passes_and_stops_after_one_retry(self):
+        self.adapter.inspect_series = lambda key, **kwargs: dict(complete=True, authenticated=True,
+            source_series_id=key, title='Observed', episodes=[])
+        for repeated in (False, True):
+            with self.subTest(repeated=repeated):
+                def receipt(key, duplicate):
+                    return dict(authenticated=True, membership_verified=True, scope='recent',
+                                boundary_observed=True, complete=not duplicate,
+                                duplicate_series_on_later_pages=int(duplicate),
+                                series=[dict(source_series_id=key, title='Observed')])
+                self.adapter.inspect_library = Mock(side_effect=[receipt('42', True), receipt('43', repeated)])
+                result = sync(self.adapter, self.root, categories=['recent'], scan_only=True, scan_limit=1)
+                check, = result['refresh']['reading_lists']
+                self.assertEqual((check['complete'], check['observed_series_count']), (not repeated, 2))
+                with Inventory(self.root) as inventory:
+                    self.assertEqual({r[0] for r in inventory.db.execute('SELECT id FROM series')}, {'42', '43'})
+                self.assertEqual(self.adapter.inspect_library.call_count, 2)
+
     @patch('builtins.print')
     def test_excluded_free_backlog_does_not_break_metadata_batches_into_single_series(self, output):
         from comic_archive.download_selection import save
