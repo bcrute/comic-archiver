@@ -122,7 +122,8 @@ class AndroidTransport(Transport):
         if gateway_route(url, self.site) is None:
             asset_url(url, self.site)
         parsed = urlsplit(url)
-        if self.site == ANDROID_TAPAS and parsed.netloc == 'tapas.io':
+        if self.site == ANDROID_TAPAS and parsed.netloc == 'tapas.io' and not re.fullmatch(
+                r'/sitemap(?:-(?:comic|novel)(?:-[0-9]+)?)?\.xml', parsed.path):
             url = parsed._replace(netloc=self.site.host).geturl()
         options = {'reader_json': reader_json} if reader_json is not False else {}
         return super().get(url, max_bytes, authorization=authorization, take_cookies=take_cookies, image=image, **options)

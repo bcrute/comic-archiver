@@ -60,6 +60,11 @@ class SyntheticTransport:
         self.calls.append((value.hostname, value.path))
         if value.hostname == 'us-a.tapas.io' and value.path.startswith('/pc/'):
             return png(1)
+        if value.path.startswith('/sitemap') or value.hostname == 'story-api.tapas.io':
+            from catalog_fixture import document
+            return document(url, options['max_bytes'])
+        if value.path in ('/series/comic/info', '/series/novel/info'):
+            return f'<script>var seriesId={42 if value.path.endswith("comic/info") else 43};</script>'.encode()
         if value.hostname != 'tapas.io':
             raise AssertionError('Unexpected offline transport destination')
         if value.path == '/who-am-i':
@@ -200,6 +205,26 @@ class DownloadIntegrationTests(unittest.TestCase):
         self.assertFalse(any(path in ('/episode/83','/episode/92') for _,path in self.adapter.transport.calls))
         self.assertEqual(verify(self.library,decode_images=True),[])
         self.assertFalse(registry.account_status(LOCAL_OWNER,registry.workspace_id)['coverage_verified'])
+
+    def test_free_catalog_only_series_are_found_on_start_and_saved_without_opening_locked_readers(self):
+        from comic_archive import download_selection
+        with Inventory(self.library) as inv:
+            download_selection.save(inv.db, dict(bought=False, free=True, limited=False, unclassified=False))
+        def account_list(category):
+            if category == 'wait_until_free':
+                return dict(authenticated=True, membership_verified=False, complete=False,
+                            unavailable_filter=category, series=[], pages=[])
+            return dict(authenticated=True, membership_verified=True, scope=category,
+                        complete=True, boundary_observed=True, series=[])
+        self.adapter.inspect_library = account_list
+        self.start()
+        self.assertEqual(self.drive()['status'], 'finished', self.last_response)
+        self.assertEqual({p.suffix for p in library_archives(self.library)}, {'.cbz', '.epub'})
+        with Inventory(self.library, read_only=True) as inv:
+            self.assertEqual({r[0] for r in inv.db.execute("SELECT id FROM episodes WHERE status='archived'")}, {'81','91'})
+            self.assertTrue(all('public_catalog' in r[0] for r in inv.db.execute('SELECT provenance FROM series')))
+        self.assertFalse(any(path in ('/episode/82','/episode/83','/episode/92') for _,path in self.adapter.transport.calls))
+        self.assertEqual(verify(self.library, decode_images=True), [])
 
     def test_go_at_the_fast_speed_saves_the_whole_account_comic_and_novel(self):
         self.go('fast')

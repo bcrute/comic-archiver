@@ -415,6 +415,16 @@ class BetaJourneyTest {
                 click("Sign in to Tapas")
                 nativeClick(By.text("Sign in to fixture"), "Fixture sign-in", 20_000)
                 await("verified native fixture sign-in") { app.controller.state.value.signIn is SignInState.SignedIn }
+                allowFixtureConnectionIfHeld()
+                val free = mapOf("bought" to false, "free" to true, "limited" to false, "unclassified" to false)
+                InstrumentationRegistry.getInstrumentation().runOnMainSync { app.controller.setDownloadTypes(free) }
+                await("Free alone selected") {
+                    !app.controller.state.value.settingsBusy &&
+                        app.controller.state.value.settings?.downloadTypes?.associate { it.key to it.chosen } == free
+                }
+                InstrumentationRegistry.getInstrumentation().runOnMainSync { app.controller.listPreference("tapas", "list") }
+                await("list-only discovery enabled") { !app.controller.state.value.settingsBusy &&
+                    app.controller.state.value.siteCards.any { it.site == "tapas" && it.listOnly } }
                 startSaving()
                 await("native list observations", 150_000) {
                     val rows = observe().getJSONArray("native_library_diagnostics")
@@ -430,6 +440,10 @@ class BetaJourneyTest {
                     assertEquals("Actual $category must navigate both supplied pages", 2,
                         rows.single().getJSONArray("pages").length())
                 }
+                await("catalog-only novel and mature comic listed", 150_000) {
+                    app.fixture().callAttr("catalog_only_episodes", app.workspace.root.absolutePath).toInt() == 2
+                }
+                assertEquals(0, observe().getInt("asset_requests"))
             } finally {
                 save("native-discovery-diagnostic.json", observe())
                 InstrumentationRegistry.getInstrumentation().runOnMainSync { app.controller.pause() }

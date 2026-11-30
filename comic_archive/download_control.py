@@ -165,6 +165,21 @@ def lists(session):
     return sites.of_session(Path(session)).lists
 
 
+def _lists_read(session, library, enrolled=()):
+    categories = lists(session)
+    if 'public_catalog' not in enrolled or sites.of_session(Path(session)) != sites.DEFAULT:
+        return categories
+    if (Path(library) / '.archive-state/inventory.sqlite3').is_file():
+        from .download_selection import read
+        try:
+            with Inventory(library, read_only=True) as inventory:
+                if not read(inventory.db)['free']:
+                    return tuple(c for c in categories if c != 'free_episodes')
+        except (ArchiveError, sqlite3.Error, OSError):
+            pass
+    return categories + ('public_catalog',)
+
+
 def _root(session, library, *, require_queue=True):
     from .state_paths import SESSION_NAME
     session = Path(session).absolute()
@@ -527,6 +542,8 @@ def _settle(db, value, task, response, session):
         found = [c for c in checks if isinstance(c, dict) and c.get('category') == category] if isinstance(checks, list) else []
         check = found[0] if len(found) == 1 else {}
         count = check.get('observed_series_count')
+        if category == 'public_catalog' and (check.get('catalog_pending') is True or not check and result['status'] == 'limited'):
+            return  # The worker checkpointed a batch. Leave the source due in this round.
         # A list whose reading could not be confirmed is still read for this round; the next round reads it again.
         db.execute('UPDATE lists SET read_at=?, complete=?, observed_series_count=? WHERE category=?',
                    (_stamp(), int(check.get('complete') is True), count if type(count) is int and count >= 0 else 0,
@@ -552,8 +569,8 @@ def _next(db, value, session, library):
     list_only = bool(value['list_only'])
     waiting = _inventory(library, all_series=True) if list_only else _inventory(library)
     value['episodes_waiting'] = waiting['pending']
-    read = {row['category'] for row in db.execute('SELECT category FROM lists WHERE read_at IS NOT NULL')}
-    unread = [c for c in lists(session) if c not in read]
+    enrolled = dict(db.execute('SELECT category,read_at FROM lists'))
+    unread = [c for c in _lists_read(session, library, enrolled) if not enrolled.get(c)]
     if unread and value['stage'] in ('series', 'archive', 'verify'):
         value['stage'] = 'lists'
     if value['stage'] in ('archive', 'verify') and waiting['remaining']:
@@ -568,6 +585,8 @@ def _next(db, value, session, library):
     reading = value['stage'] in ('lists', 'series')
     discovery = ({'history_round': value['round_started_at']}
                  if sites.of_session(Path(session)).key == 'tapas' and (list_only or not waiting.get('none_selected')) else {})
+    if unread and value['stage'] == 'lists' and unread[0] == 'public_catalog':
+        discovery['catalog_round'] = value['round_started_at']
     if list_only:
         discovery['all_series'] = True
         if value['stage'] == 'lists':
@@ -990,6 +1009,8 @@ def start(session, library=Path('Library'), *, list_only=False):
             db.execute('INSERT INTO state (id, status, stage, round_started_at, stretch_started_at, updated_at, list_only) '
                        "VALUES (1, 'running', 'lists', ?, ?, ?, ?)", (now, now, now, int(list_only)))
             db.executemany('INSERT INTO lists (category) VALUES (?)', [(c,) for c in lists(session)])
+            if sites.of_session(Path(session)) == sites.DEFAULT:
+                db.execute("INSERT INTO lists(category) VALUES ('public_catalog')")
             if list_only:
                 _restart_series_checks(library, True)
             LOG.info('download: begun (Go)')
@@ -1002,6 +1023,8 @@ def start(session, library=Path('Library'), *, list_only=False):
         # A list round saves nothing, so the retry a held check is owed waits for the Go after it.
         owed = bool(value['retry_owed']) or value['code'] == 'archive_incomplete'
         if value['status'] == 'finished' or list_only and not resume_list:
+            if sites.of_session(Path(session)) == sites.DEFAULT:
+                db.execute("INSERT OR IGNORE INTO lists(category) VALUES ('public_catalog')")
             value.update(stage='lists', round_started_at=now, audit=None)
             db.execute('UPDATE lists SET read_at=NULL, complete=NULL, observed_series_count=NULL')
             if outstanding is None:
@@ -1233,7 +1256,7 @@ def status(session, library=Path('Library')):
         db.close()
     now = _now()
     result = {'configured': True, 'status': 'running' if value['status'] == 'waiting' else value['status']}
-    categories = lists(session)
+    categories = _lists_read(session, library, rows)
     read = [c for c in categories if c in rows and rows[c]['read_at'] is not None]
     stage = value['stage']
     result['phase'] = ('existing_backlog' if stage == 'lists' and not read and value['episodes_waiting']

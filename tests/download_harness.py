@@ -101,6 +101,16 @@ def state_files(session):
 class Account:
     """A Tapas account of many series, seeded; `fault` makes the next matching site call fail."""
 
+    site = sites.DEFAULT
+
+    def catalog_document(self, url, limit):
+        from catalog_fixture import document
+        return document(url, limit, comic='first-series', novel='first-series')
+
+    def sitemap_identity(self, slug):
+        key = min(self.series)
+        return {'source_series_id': key, 'title': 'S' + key}
+
     def __init__(self, random, series=24):
         self.random = random
         self.identity = '11'

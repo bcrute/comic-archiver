@@ -279,6 +279,15 @@ class AndroidTapasAdapter:
         self._sync_state()
         return self._http.series_metadata(key)
 
+    def catalog_document(self, url, limit):
+        from .transport import metadata_bytes
+        self._sync_state()
+        return metadata_bytes(self.transport, url, limit)
+
+    def sitemap_identity(self, slug):
+        self._sync_state()
+        return self._http.sitemap_identity(slug)
+
     def series_identity(self, key):
         self._sync_state()
         return self._http.series_identity(key)

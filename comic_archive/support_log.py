@@ -439,7 +439,10 @@ def _account_lists(session, record):
     if not rows:
         return []
     lines = [f"Pass started: {_plain(state['round_started_at'], MOMENT)}"]
-    for category in download_control.lists(session):
+    categories = download_control.lists(session)
+    if 'public_catalog' in rows:
+        categories += ('public_catalog',)
+    for category in categories:
         row = rows.get(category, {})
         read_at = _plain(row.get('read_at'), MOMENT)
         if read_at == '-':

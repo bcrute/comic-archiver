@@ -88,6 +88,11 @@ eligible for the reader to check; deselecting it excludes those unknown types.
 Unknown type can include free episodes when the provider cannot identify their
 type, so deselect that category as well for confirmed paid series only.
 
+With **Free** selected, a fresh Tapas Start discovers series from the comic and novel sitemaps
+and the public directories, including Community and Mature. It resumes interrupted catalog checks.
+A series can be marked paid and still offer free episodes. The app checks the episode listings
+for access before downloading.
+
 ### Optional episode extras
 
 On a provider's dashboard card, open **Download: All types** (or its current

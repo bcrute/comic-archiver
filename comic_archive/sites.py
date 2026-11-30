@@ -101,7 +101,7 @@ READABLE = frozenset(site.readable for site in SITES)
 LIMITED = frozenset(site.limited for site in SITES)
 ACCESS = FREE | UNLOCKED | READABLE | LIMITED
 # Every account list Go can read, whichever site it belongs to.
-LISTS = frozenset(name for site in SITES for name in site.lists)
+LISTS = frozenset(name for site in SITES for name in site.lists) | {'public_catalog'}
 
 
 def sql_list(marks):

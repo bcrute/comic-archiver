@@ -28,7 +28,7 @@ REASONS = {'scheduled', 'novel', 'temporary_access', 'order_unverified', 'reader
 REASONS |= {'archive_path_invalid','archive_identity_mismatch'}
 REASONS |= {'novel_manifest_incomplete','novel_access_unverified'}
 PROVENANCE = {'subscribed', 'recent', 'updated', 'transaction_history', 'sync',
-              'selected_series', 'episode_check', 'discovery_report','free_episodes','wait_until_free'}
+              'selected_series', 'episode_check', 'discovery_report','public_catalog','free_episodes','wait_until_free'}
 
 
 def _portable_path(root, relative):

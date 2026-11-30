@@ -20,7 +20,8 @@ from comic_archive.worker import private_json
 from comic_archive.workspace import Workspace
 from download_harness import status_problems
 
-TAPAS_LISTS = ['subscribed', 'updated', 'recent', 'free_episodes', 'wait_until_free']
+OLD_TAPAS_LISTS = ['subscribed', 'updated', 'recent', 'free_episodes', 'wait_until_free']
+TAPAS_LISTS = OLD_TAPAS_LISTS + ['public_catalog']
 
 
 def counted(**values):
@@ -293,19 +294,19 @@ class Controller(unittest.TestCase):
         self.assertTrue(dc.reopen(self.session, self.library))  # A start of the app: what was counted is kept.
         self.tick()
         self.assertEqual(account_ui.status(self.workspace)['lists'],
-                         {'checked': 2, 'total': 5, 'since_start': 2, 'current': 'recent'})
+                         {'checked': 2, 'total': 6, 'since_start': 2, 'current': 'recent'})
         dc.start(self.session, self.library, list_only=True)
         self.assertEqual(account_ui.status(self.workspace)['lists']['since_start'], 0)
         self.read_lists(TAPAS_LISTS[2:])
         self.assertIs(self.published()[1]['args'].get('refresh_lists'), False)
-        self.assertEqual(account_ui.status(self.workspace)['lists'], {'checked': 5, 'total': 5, 'since_start': 3})
+        self.assertEqual(account_ui.status(self.workspace)['lists'], {'checked': 6, 'total': 6, 'since_start': 4})
         with Inventory(self.library) as inventory:
             self.assertEqual([row['id'] for row in inventory.scan_candidates(all_series=True)], ['42'])
             inventory.record_series_scan('42')
             inventory.finish_scan_cycle(all_series=True)
         self.ok(counted(refresh={'series_checks_completed': 1}))
         self.tick()
-        self.assertEqual(account_ui.status(self.workspace)['lists']['since_start'], 4)
+        self.assertEqual(account_ui.status(self.workspace)['lists']['since_start'], 5)
         self.go()
         self.assertEqual(account_ui.status(self.workspace)['lists']['since_start'], 0)
 
@@ -367,6 +368,24 @@ class Controller(unittest.TestCase):
     def test_webtoon_phone_list_mode_finishes_without_downloading_until_file_mode_and_start(self):
         self.check_android_list_mode('webtoon', ['subscribed', 'unlocked'])
 
+    def test_catalog_enrollment_waits_for_a_fresh_start_and_resumes_batches(self):
+        self.go()
+        self.change("DELETE FROM lists WHERE category='public_catalog'")  # Earlier version's active round.
+        self.go()
+        dc.request_stop(self.session, self.library)
+        self.go()
+        self.assertNotIn('public_catalog', self.lists())
+        self.change("UPDATE state SET status='finished',stage='finished'")
+        self.go()
+        self.assertIn('public_catalog', self.lists())
+        self.read_lists(OLD_TAPAS_LISTS)
+        _, first = self.published()
+        self.ok(counted(refresh={'reading_lists': [dict(category='public_catalog', catalog_pending=True,
+                                                       complete=False, observed_series_count=25)]}))
+        _, second = self.published()
+        self.assertEqual(first['args']['catalog_round'], second['args']['catalog_round'])
+        self.assertIsNone(self.lists()['public_catalog']['read_at'])
+
     def test_schema_one_migration_preserves_download_progress_and_defaults_to_downloading(self):
         self.go()
         self.read_lists(lists=TAPAS_LISTS[:1])
@@ -389,7 +408,7 @@ class Controller(unittest.TestCase):
         value = self.state()
         self.assertEqual((value['status'], value['retry_owed'], value['steps_since_start']), ('running', 0, 0))
         self.assertIsNotNone(self.lists()[TAPAS_LISTS[0]]['read_at'])
-        self.assertEqual(self.status()['lists'], {'checked': 1, 'total': 5, 'since_start': 0, 'current': 'updated'})
+        self.assertEqual(self.status()['lists'], {'checked': 1, 'total': 6, 'since_start': 0, 'current': 'updated'})
         self.read_lists(lists=TAPAS_LISTS[1:2])
         self.tick()
         self.assertEqual(self.status()['lists']['since_start'], 1)
@@ -725,7 +744,7 @@ class ControllerTests(Controller):
         self.go()
         self.read_lists()
         _, request = self.published()
-        self.assertEqual(self.status()['lists'], {'checked': 5, 'total': 5, 'since_start': 5})
+        self.assertEqual(self.status()['lists'], {'checked': 6, 'total': 6, 'since_start': 6})
         self.assertEqual(request['args'], dc.SERIES_CHECK | {'metadata_speed': 'fast',
                                                            'history_round': self.state()['round_started_at']})
         self.assertEqual(self.state()['stage'], 'series')
@@ -863,11 +882,11 @@ class ControllerTests(Controller):
 
     def test_upgrade_reads_new_wuf_list_without_repeating_completed_lists(self):
         self.go()
-        self.read_lists(TAPAS_LISTS[:-1])
+        self.read_lists(OLD_TAPAS_LISTS[:-1])
         self.change("UPDATE state SET stage='series'")
         _, request = self.published()
         self.assertEqual(request['args']['categories'], ['wait_until_free'])
-        self.assertTrue(all(self.lists()[name]['read_at'] for name in TAPAS_LISTS[:-1]))
+        self.assertTrue(all(self.lists()[name]['read_at'] for name in OLD_TAPAS_LISTS[:-1]))
 
     def test_episodes_already_waiting_are_saved_before_the_lists_are_read(self):
         self.pending_episode()
@@ -1647,7 +1666,7 @@ class MoveTests(Controller):
         audit = {key: 0 for key in dc.AUDIT_KEYS} | {'verified_inventory_episode_count': 140,
                                                      'coverage_blockers': ['PRIVATE'], 'archive_integrity_passed': True}
         self.export(status='finished', phase='finished', audit=audit, category_index=4,
-                    list_checks=[self.check(c) for c in TAPAS_LISTS])
+                    list_checks=[self.check(c) for c in OLD_TAPAS_LISTS])
         private_json(self.queue / 'completion.json', {'schema_version': 1, 'status': 'known_backlog_drained'})
         self.backlog()
         (self.queue / 'backlog-history').mkdir()
@@ -1662,7 +1681,7 @@ class MoveTests(Controller):
             self.assertEqual(folder.stat().st_mode & 0o777, PRIVATE_FOLDER)
         self.assertEqual((self.queue / dc.STATE_FILE).stat().st_mode & 0o777, PRIVATE_FILE)
         self.assertNotIn(b'PRIVATE', (self.queue / dc.STATE_FILE).read_bytes())
-        self.assertEqual({c: row['complete'] for c, row in self.lists().items()}, dict.fromkeys(TAPAS_LISTS, 1))
+        self.assertEqual({c: row['complete'] for c, row in self.lists().items()}, dict.fromkeys(OLD_TAPAS_LISTS, 1))
         self.assertFalse(dc.reopen(self.session, self.library))
         # Go starts a new round, as after any finished download.
         self.go()
@@ -1690,10 +1709,10 @@ class MoveTests(Controller):
         for phase, checks, stage, read in (
                 ('existing_backlog', [], 'lists', []),
                 ('lists', [self.check('subscribed'), self.check('updated', complete=False, count=0)], 'lists', ['subscribed']),
-                ('series', [self.check(c) for c in TAPAS_LISTS], 'series', TAPAS_LISTS),
-                ('archive', [], 'archive', TAPAS_LISTS),
-                ('verify', [], 'verify', TAPAS_LISTS),
-                ('finished', [], 'verify', TAPAS_LISTS),  # Finished but not marked so: audited again.
+                ('series', [self.check(c) for c in OLD_TAPAS_LISTS], 'series', OLD_TAPAS_LISTS),
+                ('archive', [], 'archive', OLD_TAPAS_LISTS),
+                ('verify', [], 'verify', OLD_TAPAS_LISTS),
+                ('finished', [], 'verify', OLD_TAPAS_LISTS),  # Finished but not marked so: audited again.
                 ('a later phase', [self.check('subscribed')], 'lists', [])):
             with self.subTest(phase):
                 self.forget()
@@ -1701,7 +1720,7 @@ class MoveTests(Controller):
                 self.status()
                 self.assertEqual(self.state()['stage'], stage)
                 rows = self.lists()
-                self.assertEqual(list(rows), TAPAS_LISTS)
+                self.assertEqual(list(rows), OLD_TAPAS_LISTS)
                 self.assertEqual([c for c, row in rows.items() if row['read_at']], read)
                 if phase == 'lists':
                     self.assertEqual((rows['subscribed']['complete'], rows['subscribed']['observed_series_count']), (1, 3))

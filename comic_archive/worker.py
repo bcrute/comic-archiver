@@ -141,6 +141,7 @@ def _execute(adapter, request, *, fast_session=None, upload_first=True, audit_pr
             allowed.add('history_pages')
             allowed.add('history_resume')
             allowed.add('history_round')
+            allowed.add('catalog_round')
             allowed.add('scan_limit')
         if set(args) - allowed or type(args.get("free_only", False)) is not bool:
             raise ArchiveError("Archive jobs accept only fixed limits, a free-only boolean and sync reading-list categories.")

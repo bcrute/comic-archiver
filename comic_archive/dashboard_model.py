@@ -516,7 +516,7 @@ def download_choice(account):
 
 def _list_names():
     return {'unlocked': say('downloads.bought'), 'subscribed': say('downloads.subscribed'), 'updated': say('downloads.updated'), 'recent': say('downloads.recent'),
-                  'free_episodes': say('downloads.free_episodes'), 'wait_until_free': say('downloads.wait_until_free')}
+                  'public_catalog': say('downloads.public_catalog'), 'free_episodes': say('downloads.free_episodes'), 'wait_until_free': say('downloads.wait_until_free')}
 
 
 def card_summary(s=None, v=None):

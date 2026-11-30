@@ -49,6 +49,7 @@ def submit_job(session, operation, options=None,*,_task_id=None):
         allowed.add('history_pages')
         allowed.add('history_resume')
         allowed.add('history_round')
+        allowed.add('catalog_round')
         allowed.add('scan_limit')
     if (set(options) - allowed or type(options.get("free_only", False)) is not bool
             or type(options.get('scan_only',False)) is not bool
@@ -73,6 +74,10 @@ def submit_job(session, operation, options=None,*,_task_id=None):
     from .downloads import validate_request_interval
     validate_request_interval(interval)
     categories = options.get("categories")
+    catalog_round = options.get('catalog_round')
+    if catalog_round is not None and (categories != ['public_catalog'] or not isinstance(catalog_round, str)
+                                      or not 0 < len(catalog_round) <= 100):
+        raise ArchiveError('Invalid public catalog round.')
     history_pages=options.get('history_pages',100)
     if type(history_pages) is not int or not 1 <= history_pages <= 500:
         raise ArchiveError('Queued history page limit must be from 1 to 500.')

@@ -12,7 +12,8 @@ LABELS = {'bought': 'Paid / unlocked', 'free': 'Free', 'limited': 'Limited unloc
           'unclassified': 'Unknown type'}
 HELP = {
     'bought': 'Includes free episodes from any series with a recorded permanent purchase or unlock.',
-    'free': 'Includes free episodes from other series, even when none of their episodes were bought.',
+    'free': ('Includes free episodes from other series. On Tapas, a fresh Start checks the public comic and novel '
+             'catalog, including mature editions. Turn Free off to skip the catalog and Free Episodes list.'),
     'limited': 'Already-unlocked rentals and Wait Until Free episodes. Nothing is claimed or bought.',
     'unclassified': 'Episodes whose free/paid type is unknown; these may include free episodes. Deselect for confirmed paid series only.',
 }

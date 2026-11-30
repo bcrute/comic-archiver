@@ -57,6 +57,9 @@ def episode(key, *, novel=False, locked=False):
 
 
 def series(key):
+    if key in (3033, 4044):
+        return {'id': key, 'title': 'Sitemap novel' if key == 3033 else 'Mature comic',
+                'url': 'sitemap-novel' if key == 3033 else 'mature-comic', 'comic': key == 4044, 'book': key == 3033}
     novel = key == 2002
     return {'id': key, 'title': 'Silver Novel' if novel else 'Golden Comic',
             'url': 'silver-novel' if novel else 'golden-comic', 'comic': not novel, 'book': novel}
@@ -117,6 +120,24 @@ def serve(request):
             _unexpected += 1
             _unexpected_seen.append(f'{request.method} {host}{path}'[:120])
         return httpx.Response(405)
+    if host == 'story-api.tapas.io' and path == '/cosmos/api/v1/landing/genre':
+        cards = []
+        if _native_diagnostic_geometry and request.url.params.get('category_type') == 'MATURE_COMIC':
+            cards.append({'seriesId': 4044, 'title': 'Mature comic', 'category': {'key': 'MATURE_COMIC'}})
+        return httpx.Response(200, json={'data': {'items': cards, 'selectedGenre': {'value': 'All'},
+            'selectedBm': {'key': 'ALL'}}, 'meta': {'pagination': {'page': 0, 'size': 25, 'totalCount': len(cards), 'last': True}}})
+    if host == 'tapas.io' and path in ('/sitemap.xml', '/sitemap-comic.xml', '/sitemap-novel.xml'):
+        namespace = 'http://www.sitemaps.org/schemas/sitemap/0.9'
+        if path == '/sitemap.xml':
+            entries = ''.join(f'<sitemap><loc>https://tapas.io/sitemap-{kind}.xml</loc></sitemap>'
+                              for kind in ('comic', 'novel'))
+            xml = f'<sitemapindex xmlns="{namespace}">{entries}</sitemapindex>'
+        else:
+            slug = 'golden-comic' if path == '/sitemap-comic.xml' else 'silver-novel'
+            if _native_diagnostic_geometry and path == '/sitemap-novel.xml':
+                slug = 'sitemap-novel'
+            xml = f'<urlset xmlns="{namespace}"><url><loc>https://tapas.io/series/{slug}</loc></url></urlset>'
+        return httpx.Response(200, text=xml)
     if host == 'us-a.tapas.io' and path in {httpx.URL(url).path for url in (*ASSETS, *UPGRADE_ASSETS)}:
         with _lock:
             _asset_requests += 1
@@ -147,12 +168,14 @@ def serve(request):
             if category in {'SUBSCRIBED', 'UPDATED', 'RECENT', 'FREE_EPISODES'} and page in {'1', '2'}:
                 return httpx.Response(200, content=list_page(category, int(page)),
                                       headers={'Content-Type': 'text/html'})
-        for key in (1001, 2002):
+        for key in ((1001, 2002, 3033, 4044) if _native_diagnostic_geometry else (1001, 2002)):
             info = series(key)
             if path == f'/series/{key}':
                 return httpx.Response(200, json={'data': info})
             if path == f'/series/{key}/episodes':
                 episodes = [episode(9100, novel=True)] if key == 2002 else [episode(9001), episode(9003, locked=True)]
+                if key in (3033, 4044):
+                    episodes = [episode(key + 10, novel=key == 3033) | {'free': True, 'unlocked': False}]
                 if key == 1001 and _upgrade_pending:
                     episodes.append(episode(9002))
                 return httpx.Response(200, json={'data': {'pagination': {'total': len(episodes), 'has_next': False},
@@ -334,6 +357,16 @@ def observation():
                                                  if path == '/reading-list' and 'FREE_EPISODES' in query}),
                            'page_hashes': [hashlib.sha256(page).hexdigest() for page in PAGES],
                            'novel_text': NOVEL_TEXT})
+
+
+def catalog_only_episodes(root):
+    from pathlib import Path
+    from comic_archive.inventory import Inventory
+    with Inventory(Path(root) / 'Library', read_only=True) as inv:
+        return sum('public_catalog' in json.loads(origins) and
+                   not set(json.loads(origins)).intersection({'recent','subscribed','updated','free_episodes','wait_until_free'})
+                   for origins, in inv.db.execute("SELECT s.provenance FROM series s JOIN episodes e ON s.id=e.series_id "
+                                                  "WHERE e.id IN ('3043','4054') AND e.access_state='tapas_free'"))
 
 
 def working_library_facts(root):

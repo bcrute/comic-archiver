@@ -44,6 +44,7 @@ data class DownloadObservations(
                 "subscribed" -> say("downloads.subscribed")
                 "updated" -> say("downloads.updated")
                 "recent" -> say("downloads.recent")
+                "public_catalog" -> say("downloads.public_catalog")
                 "free_episodes" -> say("downloads.free_episodes")
                 "wait_until_free" -> say("downloads.wait_until_free")
                 else -> null

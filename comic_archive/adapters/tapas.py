@@ -466,6 +466,15 @@ class TapasAdapter:
             self._unavailable_headers = {}
         self._unavailable_headers.pop(key, None)
 
+    def catalog_document(self, url, limit):
+        from ..transport import metadata_bytes
+        if self.transport is None:
+            self.automatic_adapter()
+        return metadata_bytes(self.transport.assets, url, limit)
+
+    def sitemap_identity(self, slug):
+        return self.automatic_adapter().sitemap_identity(slug)
+
     def series_identity(self,key):
         return self.automatic_adapter().series_identity(key)
 
@@ -558,6 +567,7 @@ class TapasAdapter:
         if (target is None or target.count()!=1 or not target.is_visible()
                 or re.sub(r'\s+',' ',target.inner_text().strip().lower())!=expected_label):
             result['control_visible']=False
+            result['unavailable_filter']=category
             result['blocker']='The requested Library filter is hidden or ambiguous; no forced click was attempted.';return result
         result['control_visible']=True
         href=urljoin(start,target.get_attribute('href') or '')

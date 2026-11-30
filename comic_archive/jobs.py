@@ -672,7 +672,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
             if isinstance(assets,Transport):assets.metrics=previous_transport_metrics
 
 
-def sync(adapter, output=Path("Library"), report=None, categories=None, include_history=False,history_pages=100,history_resume=False,scan_limit=None,refresh_lists=True,scan_only=False,metadata_speed='normal', history_round=None, all_series=False, **options):
+def sync(adapter, output=Path("Library"), report=None, categories=None, include_history=False,history_pages=100,history_resume=False,scan_limit=None,refresh_lists=True,scan_only=False,metadata_speed='normal', history_round=None, all_series=False, catalog_round=None, **options):
     """Refresh observed lists and watched series, reserving time to archive.
 
     Bounded runs spend at most half their time on metadata. Successful series
@@ -705,6 +705,9 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             any(not isinstance(c, str) or c not in sites.LISTS for c in categories)
             or len(set(categories)) != len(categories)):
         raise ArchiveError("Use distinct account lists of the site.")
+    if catalog_round is not None and (not isinstance(catalog_round, str) or not 0 < len(catalog_round) <= 100
+                                      or categories != ['public_catalog'] or not refresh_lists):
+        raise ArchiveError('A catalog checkpoint requires a single Tapas catalog step.')
     scan_counts = {'series_checks_completed':0,'successful_series_checks':0,
                    'held_series_checks':0,'series_check_target_count':0}
     reading_lists = []
@@ -765,6 +768,15 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
         for category in (categories if refresh_lists else []):
             budget.check()
             job_progress(inventory.root,run_id,phase='account_list',category=category)
+            if category == 'public_catalog':
+                from . import download_selection, tapas_catalog
+                if provider != sites.DEFAULT:
+                    raise ArchiveError('Public catalog discovery requires Tapas.')
+                if download_selection.read(inventory.db)['free']:
+                    reading_lists.append(tapas_catalog.reconcile(adapter, inventory, catalog_round or run_id, budget.check))
+                else:
+                    reading_lists.append(dict(category=category, catalog_pending=True, complete=False, observed_series_count=0))
+                continue
             library_series = set()
             library_page_count = 0
             def library_checkpoint(value, category=category, library_series=library_series):
@@ -786,6 +798,13 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                     library = adapter.inspect_library(category=category,on_page=library_checkpoint)
                 else:
                     library = adapter.inspect_library(category=category)
+                if (category in ('free_episodes', 'wait_until_free') and library.get('unavailable_filter') == category
+                        and library.get('authenticated') is True and library.get('complete') is False
+                        and library.get('series') == [] and not library.get('pages')):
+                    # The signed-in Library had no usable control. Keep its missing source visible
+                    # and continue to independent sources, without accepting any unverified cards.
+                    complete = False
+                    break
                 if library.get("authenticated") is not True or library.get("membership_verified") is not True or library.get("scope") != category:
                     raise MetadataError("The account reading-list scope was not verified.")
                 complete = library.get('complete') is True

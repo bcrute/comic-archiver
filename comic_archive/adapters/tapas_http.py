@@ -201,6 +201,13 @@ class TapasHTTPAdapter:
         series = self._series_header(key)
         return {'source_series_id':str(series['id']),'title':title_of(series)}
 
+    def catalog_document(self, url, limit):
+        return metadata_bytes(self.transport, url, limit)
+
+    def sitemap_identity(self, slug):
+        series = self.resolve_series(slug, public_slug=True)
+        return {'source_series_id': str(series['id']), 'title': title_of(series)}
+
     def series_metadata(self,key):
         from .series_metadata import series_details
         self.check_session()
@@ -237,10 +244,10 @@ class TapasHTTPAdapter:
             raise MetadataError('Use an observed numeric episode identity.')
         return f'https://tapas.io/episode/{key}'
 
-    def resolve_series(self, key):
+    def resolve_series(self, key, *, public_slug=False):
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", key):
             raise ArchiveError("Use the series's numeric ID or exact public slug.")
-        if key.isdigit():
+        if key.isdigit() and not public_slug:
             platform_id = int(key)
         else:
             html = metadata_bytes(self.transport, f"https://tapas.io/series/{key}/info", 8 * 1024 * 1024)
@@ -259,7 +266,7 @@ class TapasHTTPAdapter:
         info = self.json_get(f"/series/{platform_id}")
         if type(info.get("id")) is not int or info["id"] != platform_id:
             raise ArchiveError("Tapas returned inconsistent series metadata.")
-        if not key.isdigit() and info.get("url") != key:
+        if (public_slug or not key.isdigit()) and info.get("url") != key:
             raise ArchiveError("Series metadata does not match the requested slug.")
         slug = info.get("url")
         if isinstance(slug, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", slug):
