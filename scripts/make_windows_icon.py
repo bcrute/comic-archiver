@@ -1,4 +1,4 @@
-"""Draw packaging/windows/comic-archiver.ico from packaging/comic-archiver.svg.
+"""Draw the Windows launcher icon and desktop header PNG from packaging/comic-archiver.svg.
 
 Run again only when the drawing changes; the result is kept in the repository so that building the
 Windows app needs no drawing tools. Needs the desktop and validation extras (PySide6 and Pillow).
@@ -41,6 +41,7 @@ def main():
     application = QtGui.QGuiApplication.instance() or QtGui.QGuiApplication([])
     pictures = [drawn(size) for size in SIZES]
     TARGET.parent.mkdir(parents=True, exist_ok=True)
+    pictures[-1].save(PROJECT / 'comic_archive/window/comic-archiver.png')
     # Every size is drawn from the lines of the drawing, not shrunk from the largest.
     pictures[-1].save(TARGET, format='ICO', sizes=[(size, size) for size in SIZES], append_images=pictures[:-1])
     del application

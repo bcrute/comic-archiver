@@ -1,4 +1,6 @@
-"""Native, scalable paper folds for the provider cards. No images or network resources."""
+"""Artwork for the desktop header and provider cards."""
+from importlib.resources import files
+
 from .window_style import card_colours
 
 
@@ -231,22 +233,10 @@ def paper_mark(q):
 
 
 def brand_mark(q):
-    """The app's own mark beside its name: an open box of pages."""
-    class BrandMark(q.QtWidgets.QWidget):
-        def paintEvent(self, event):
-            painter = q.QtGui.QPainter(self)
-            painter.setRenderHint(q.QtGui.QPainter.RenderHint.Antialiasing)
-            painter.scale(self.width() / 40, self.height() / 40)
-            painter.setPen(q.QtCore.Qt.PenStyle.NoPen)
-            for points, colour in ((((3, 14), (20, 20), (20, 38), (3, 31)), '#f26a55'),
-                                   (((20, 20), (37, 14), (37, 31), (20, 38)), '#c9483a'),
-                                   (((3, 14), (20, 8), (37, 14), (20, 20)), '#8f2f29'),
-                                   (((8, 10), (26, 2), (34, 7), (16, 15)), '#fbe3cf'),
-                                   (((16, 15), (34, 7), (35, 10), (17, 18)), '#e9b99f')):
-                painter.setBrush(q.QtGui.QColor(colour))
-                painter.drawPolygon(q.QtGui.QPolygonF([q.QtCore.QPointF(x, y) for x, y in points]))
-            painter.end()
-    mark = BrandMark()
+    """Show the launcher artwork beside the app name."""
+    mark = q.QtWidgets.QLabel()
+    mark.setPixmap(q.QtGui.QPixmap(str(files('comic_archive').joinpath('window', 'comic-archiver.png'))))
+    mark.setScaledContents(True)
     mark.setFixedSize(34, 34)
     mark.setAttribute(q.QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     return mark

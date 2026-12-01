@@ -2121,6 +2121,25 @@ class DashboardTests(PagesCase):
 
 
 class NavigationTests(PagesCase):
+    def test_header_displays_the_launcher_book_in_both_themes(self):
+        from pathlib import Path
+        from PIL import Image
+
+        self.open()
+        launcher = Path(__file__).resolve().parents[1] / 'packaging/windows/comic-archiver.ico'
+        with Image.open(launcher) as image:
+            book = image.convert('RGB')
+        header = self.pages.header.widget
+        mark = header.layout().itemAt(0).widget()
+        for dark in (False, True):
+            window_pages.paint(Q, self.window, dark)
+            settle()
+            rendered = mark.grab().toImage()
+            for x, y in ((0.50, 0.20), (0.32, 0.66), (0.15, 0.20)):
+                expected = book.getpixel((int(x * book.width), int(y * book.height)))
+                actual = rendered.pixelColor(int(x * rendered.width()), int(y * rendered.height()))
+                self.assertEqual(actual.getRgb()[:3], expected)
+
     def test_the_header_and_the_tabs_lead_to_each_page(self):
         self.open()
         window_pages.paint(Q, self.window, False)
