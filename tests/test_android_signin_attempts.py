@@ -64,6 +64,49 @@ class NativeSignInAttemptTests(unittest.TestCase):
         self.assertFalse(self.commit()['ok'], 'The same prepared answer cannot be replayed')
         self.assertFalse((self.session / 'worker/download.sqlite3').exists())
 
+    def test_new_library_reuses_profile_only_after_verification_and_current_commit(self):
+        from comic_archive.android_adapter import account_matches
+        from comic_archive.inventory import Inventory
+        with Inventory(self.root / 'Library') as inventory:
+            inventory.bind_account('owner')
+        args = dict(session_root=str(self.session), site_key='tapas', attempt=1, check_profile=True)
+        self.assertTrue(self.attempt()['ok'])
+        (self.root / 'net.json').write_text('{"connection":"wifi","metered":false}')
+
+        def profile_account(*, account_check, **kwargs):
+            if account_matches(account_check, identity):
+                return VERIFIED
+            return {'signed_in': False, 'verified': False, 'reason': 'account_mismatch'}
+
+        with patch('comic_archive.android_adapter.signed_in_probe', side_effect=profile_account) as probe:
+            for changed in ({'site_key': 'webtoon'}, {'attempt': 2}, {'attempt': None}, {'check_profile': False}):
+                self.assertFalse(self.call('signin_restore', **(args | changed))['result']['signed_in'])
+            probe.assert_not_called()
+            identity = 'other account'
+            self.assertEqual(self.call('signin_restore', **args)['result']['reason'], 'account_mismatch')
+            self.assertFalse(self.commit()['ok'])
+            identity = 'owner'
+            self.assertEqual(self.call('signin_restore', **args)['result'], VERIFIED)
+        self.assertFalse(android_session.is_signed_in(self.session))
+        self.assertEqual(self.commit()['result'], VERIFIED)
+        self.assertEqual(json.loads((self.session / 'state.json').read_text()), {'cookies': [], 'origins': []})
+        self.assertFalse((self.session / 'worker/download.sqlite3').exists())
+
+    def test_unchecked_profile_does_not_get_offline_access_to_a_new_library(self):
+        args = dict(session_root=str(self.session), site_key='tapas', attempt=1, check_profile=True)
+        self.assertTrue(self.attempt()['ok'])
+        (self.root / 'net.json').write_text('{"connection":"cellular","metered":true}')
+        with patch('comic_archive.android_adapter.signed_in_probe') as probe:
+            result = self.call('signin_restore', **args)['result']
+            self.assertEqual(result['reason'], 'network_held')
+            self.assertFalse(result['saved'])
+            probe.assert_not_called()
+            (self.root / 'net.json').write_text('{"connection":"wifi","metered":false}')
+            probe.return_value = {'signed_in': False, 'verified': False, 'reason': 'unavailable'}
+            self.assertEqual(self.call('signin_restore', **args)['result'], probe.return_value)
+        self.assertFalse(self.commit()['ok'])
+        self.assertFalse(android_session.is_signed_in(self.session))
+
     def test_cancelling_after_verification_before_native_commit_keeps_the_record_absent(self):
         self.assertTrue(self.attempt()['ok'])
         with patch('comic_archive.android_adapter.signed_in_probe', return_value=VERIFIED):

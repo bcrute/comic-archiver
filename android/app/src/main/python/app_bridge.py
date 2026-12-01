@@ -598,12 +598,10 @@ def _signout_record(args):
 
 
 def _signin_restore(args):
-    """A saved record permits a fresh verification, never an authentication claim.
+    """Verify the site's private browser profile against the selected library.
 
-    A first install or signed-out session does not issue background source requests.
-    No worker is started and no saved plan is admitted by this operation. An answer that
-    could not be had (no allowed connection, the site not reached) says the record is
-    still "saved": as on the desktop, only the site's own refusal asks for a new sign-in.
+    A local record can survive an unavailable connection. A new library can only
+    acquire a record from a successful, current native verification and commit.
     """
     session = _path_arg(args, "session_root")
 
@@ -612,16 +610,22 @@ def _signin_restore(args):
         site = android_session.signed_in_site(session)
         return site.key if site is not None else None
 
-    site_key = _core(saved)
-    if site_key is None:
-        return {"signed_in": False, "verified": False, "reason": "no_saved_session"}
-    # Restore is automatic, unlike opening the site's sign-in page explicitly. Honor
-    # the same stored connection choice before making its account request.
+    saved_key = _core(saved)
+    site_key = saved_key
+    if saved_key is None:
+        if args.get("check_profile") is not True:
+            return {"signed_in": False, "verified": False, "reason": "no_saved_session"}
+        site_key = args.get("site_key")
+        with _signin_lock:
+            if not _current_attempt(session, site_key, args.get("attempt"), _signin_attempts.get(session)):
+                return {"signed_in": False, "verified": False, "reason": "attempt_ended"}
+    # The profile is only a reason to ask. Network policy and the destination
+    # inventory's account binding apply before a new session can be committed.
     if not _core(lambda error: _settings_value(session.parent))["allowed"]:
-        return {"signed_in": False, "verified": False, "reason": "network_held", "saved": True}
+        return {"signed_in": False, "verified": False, "reason": "network_held", "saved": saved_key is not None}
     from comic_archive.network import NetworkGuard
     answer = _signin_probe(args | {"site_key": site_key}, network_guard=NetworkGuard(session.parent / "Library"))
-    return answer | {"saved": True} if answer.get("reason") == "unavailable" else answer
+    return answer | {"saved": True} if saved_key is not None and answer.get("reason") == "unavailable" else answer
 
 
 def _settings_value(root):

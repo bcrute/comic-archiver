@@ -237,6 +237,13 @@ class WebViewSignInEngine(
             finish(SignInState.SignedOut)
     }
 
+    override fun restoreNetworkHeld(session: Long) {
+        if (_state.value is SignInState.Restoring && sessionInProgress(session)) {
+            restoreAttempted = false
+            finish(SignInState.SignedOut)
+        }
+    }
+
     /** The saved sign-in could not be checked (no allowed connection, or the site was not
      *  reached). As on the desktop it stays: only the site's own refusal — here, or when
      *  a download next asks — brings the sign-in screen back. Nothing is committed. */

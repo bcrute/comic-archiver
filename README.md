@@ -165,7 +165,8 @@ per provider and working library. Everything starts checked in a new library
 or when updating an installation without saved choices.
 
 On Android, **View saved files** opens the active library. **Switch library** shows the other
-libraries on this phone. **Add library from folder** makes a local copy with its own site sign-in.
+libraries on this phone. **Add library from folder** makes a local copy. The app reuses your site sign-in when the account matches.
+Your login stays in the app’s private storage.
 To open files from another folder without switching libraries, choose **Browse another folder**
 in Library options.
 

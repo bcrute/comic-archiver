@@ -72,7 +72,7 @@ class WorkingLibraryActivityTest {
         val exports = app.exports
         val surface = app.surfaces.last()
         enterPreview()
-        compose.onNodeWithText("New copies need their own site sign-in.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Each library has its own files and settings. Your site sign-ins stay on this phone.").performScrollTo().assertIsDisplayed()
         assertEquals(0, app.sourceDocuments.opens.get()); assertNull(app.libraryLocations.pending())
         assertEquals(original.libraryId, app.controller.state.value.libraryId)
         compose.runOnIdle { app.controller.go() }

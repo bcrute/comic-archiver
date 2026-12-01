@@ -53,7 +53,7 @@ class SignInProbe(
     @Volatile private var loop: Job? = null
 
     /** Call as the engine's onSettle; runs off the main thread and answers the engine. */
-    fun settled(engine: SignInVerification) {
+    fun settled(engine: SignInVerification, profileHasCookies: Boolean = false) {
         val session = engine.currentSession()
         val prior = loop
         prior?.cancel()
@@ -61,11 +61,11 @@ class SignInProbe(
             // The earlier loop's in-flight question still completes after its
             // cancellation; wait for it before this loop's first dispatch.
             prior?.join()
-            ask(engine, session)
+            ask(engine, session, profileHasCookies)
         }
     }
 
-    private suspend fun ask(engine: SignInVerification, session: Long) {
+    private suspend fun ask(engine: SignInVerification, session: Long, profileHasCookies: Boolean) {
         while (true) {
             if (engine.currentSession() != session) return
             val state = engine.signInState()
@@ -78,7 +78,9 @@ class SignInProbe(
                     JSONObject(bridge.dispatch(
                         if (state is SignInState.Restoring) "signin_restore" else "signin_probe",
                         JSONObject().put("session_root", sessionRoot).put("site_key", siteKey)
-                            .put("attempt", session).toString()))
+                            .put("attempt", session).apply {
+                                if (profileHasCookies) put("check_profile", true)
+                            }.toString()))
                 } catch (_: Exception) {
                     null
                 }
@@ -104,6 +106,7 @@ class SignInProbe(
                         val saved = result?.optBoolean("saved") == true
                         withContext(engineContext) {
                             if (saved) engine.restoreUnconfirmed(session)
+                            else if (result?.optString("reason") == "network_held") engine.restoreNetworkHeld(session)
                             else engine.restoreNotVerified(session)
                         }
                         return

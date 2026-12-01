@@ -149,7 +149,7 @@ open class App : Application() {
             },
             onSettle = { engine.loadedSiteKey()?.let { probeFor(it).settled(engine) } },
             sites = signInSites,
-            onRestore = { engine.loadedSiteKey()?.let { probeFor(it).settled(engine) } },
+            onRestore = { engine.loadedSiteKey()?.let { probeFor(it).settled(engine, profileHasCookies = engine.isSignedIn()) } },
             storeFor = { cookieStoreForSite(it) },
             onStoreSelected = { key, store ->
                 selectRuntimeCookieStore(store, key)

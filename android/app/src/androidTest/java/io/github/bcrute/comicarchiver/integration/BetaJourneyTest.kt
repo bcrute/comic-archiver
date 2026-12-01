@@ -349,7 +349,7 @@ class BetaJourneyTest {
             clickIfPresent(By.text(Pattern.compile("(?i)allow")), 2_000)
             await("working source preview", 30_000) { app.workingLibraries.state.value.phase == WorkingLibraryPhase.PREVIEW }
             assertEquals(original.libraryId, app.workspace.libraryId)
-            assertTrue(device.wait(Until.hasObject(By.text("New copies need their own site sign-in.")), 10_000))
+            assertTrue(device.wait(Until.hasObject(By.text("Use new library")), 10_000))
             assertTrue(device.takeScreenshot(evidence.resolve("library-import.png")))
             click("Use new library")
             await("verified working copy selected", 60_000) { app.workspace.libraryId != original.libraryId &&
@@ -372,22 +372,13 @@ class BetaJourneyTest {
             assertFalse(app.workspace.root.resolve(".comic-automation/source-queue.json").exists())
             assertEquals(ExportPhaseUi.NOT_PICKED, app.exports.panel.value.phase)
             assertEquals(DownloadState.Held, app.controller.state.value.download)
-            // Read-only adoption excludes source session records. Restore needs
-            // such a record; the existing browser cookie alone is not authority.
-            // Verify the preserved binding through a new explicit UI sign-in.
-            await("adopted library starts without a saved sign-in", 20_000) {
-                app.controller.state.value.signIn == SignInState.SignedOut
-            }
-            assertEquals(0, observe().getInt("asset_requests"))
-            click("Downloads")
-            click("Sign in to Tapas")
-            await("account verified for adopted binding", 30_000) {
-                // The existing profile may verify immediately after explicit
-                // entry, or present the site's normal sign-in button first.
-                if (app.controller.state.value.signIn !is SignInState.SignedIn)
-                    clickIfPresent(By.text("Sign in to fixture"), 500)
+            // The source's session was excluded. The private profile must verify
+            // the imported binding without opening a sign-in page or starting a download.
+            allowFixtureConnectionIfHeld()
+            await("existing account verified for imported library without sign-in", 30_000) {
                 app.controller.state.value.signIn is SignInState.SignedIn
             }
+            assertTrue(app.workspace.session.resolve("android.json").isFile)
             val verifiedBinding = JSONObject(app.fixture().callAttr("working_library_facts", app.workspace.root.absolutePath).toString())
             assertEquals(binding.getString("binding_digest"), verifiedBinding.getString("binding_digest"))
             assertEquals(DownloadState.Held, app.controller.state.value.download)

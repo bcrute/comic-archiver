@@ -1102,6 +1102,9 @@ class DefaultAppController(
                     settingsNotice = if (settings == null) Notice(BetaCodes.JOB_FAILED,
                         say("app.download_settings_could_not_be_read")) else null,
                 )
+                if (settings?.allowed == true && engine.state.value is SignInState.SignedOut) {
+                    signInWebView?.let { attachSignInWebView(it, target.key, target.libraryId) }
+                }
             }
         } finally { settingsActions.unlock() }
     }

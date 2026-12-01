@@ -94,6 +94,24 @@ class SessionRestoreTest {
         view.destroy()
     }
 
+    @Test fun aNewLibraryCanRetryAHeldProfileCheckOnceTheConnectionIsAllowed() {
+        var checks = 0
+        val engine = engine { checks++ }
+        val view = surface()
+        engine.restoreSignIn(view)
+        val held = engine.currentSession()
+        engine.restoreNetworkHeld(held)
+        assertEquals(SignInState.SignedOut, engine.state.value)
+        engine.restoreSignIn(view)
+        engine.verified(held)
+        assertEquals(SignInState.Restoring, engine.state.value)
+        engine.verified(engine.currentSession())
+        engine.restoreSignIn(view)
+        assertEquals(SignInState.SignedIn("tapas"), engine.state.value)
+        assertEquals(2, checks)
+        view.destroy()
+    }
+
     @Test fun expiredRestoreReturnsToEntryAndLateAnswerCannotAuthenticateInteractiveAttempt() {
         val engine = engine()
         val view = surface()

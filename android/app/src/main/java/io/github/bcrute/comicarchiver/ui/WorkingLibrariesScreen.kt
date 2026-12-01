@@ -144,7 +144,6 @@ fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibrary
                 val size = workingBytes(preview.knownBytes)
                 Text(if (preview.unknownSizes > 0) say("libraries.files_to_check_plus_files_with", "files" to preview.files, "size" to size) else say("libraries.files_to_check", "files" to preview.files, "size" to size))
                 Text(say("libraries.the_source_stays_unchanged_this_phone"))
-                Text(say("libraries.import_sign_in"))
                 if (preview.empty) Text(say("libraries.this_location_is_empty_starting_saving"))
                 if (preview.refreshedCopy || preview.existingCopy) Text(say("libraries.refreshing_creates_a_new_copy_from"))
                 if (state.pending) Text(say("libraries.continue_the_held_capture_refresh_from"))
