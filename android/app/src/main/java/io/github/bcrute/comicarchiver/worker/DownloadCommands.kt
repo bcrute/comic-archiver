@@ -10,12 +10,14 @@ class DownloadCommands(
     private val workspaceRoot: String,
     private val workerArgs: String,
 ) {
-    fun go(): String? {
+    fun go(retryHistory: Boolean = false): String? {
         val start = JSONObject(bridge.dispatch("worker_start", workerArgs))
         if (!start.optBoolean("ok") || !start.optJSONObject("result").let {
                 it != null && it.optBoolean("running") && !it.optBoolean("stop_requested")
             }) return BetaCodes.WORKER_OFFLINE
-        val go = JSONObject(bridge.dispatch("go", JSONObject().put("root", workspaceRoot).toString()))
+        val options = JSONObject().put("root", workspaceRoot)
+        if (retryHistory) options.put("retry_history", true)
+        val go = JSONObject(bridge.dispatch("go", options.toString()))
         return if (go.optBoolean("ok")) null else BetaCodes.JOB_FAILED
     }
 }

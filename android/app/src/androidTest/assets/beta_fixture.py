@@ -434,6 +434,14 @@ def seed_partial_list_receipt(root):
     from comic_archive import download_control
     library = Path(root) / 'Library'
     session = library.parent / '.comic-session'
+    from comic_archive import sites
+    from comic_archive.inventory import Inventory
+    with Inventory(library) as inventory:
+        inventory.observe('1516', 'Format example', [
+            dict(id=str(16000 + i), title=f'Episode {i + 1}', order=i + 1, access_state=sites.DEFAULT.free)
+            for i in range(16)], 'subscribed')
+        with inventory.db:
+            inventory.db.execute("UPDATE episodes SET status='unsupported',error_code='content_unsupported' WHERE series_id='1516'")
     def seed(db, value, worker):
         now = download_control._stamp()
         db.execute("INSERT OR REPLACE INTO state (id,status,stage,round_started_at,stretch_started_at,updated_at) "

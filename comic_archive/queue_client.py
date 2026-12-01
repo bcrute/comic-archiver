@@ -19,6 +19,9 @@ def submit_job(session, operation, options=None,*,_task_id=None):
         raise ArchiveError("Only fixed archive or sync jobs can be submitted.")
     options = dict(options or {})
     allowed = {"limit", "max_pages", "max_bytes", "max_seconds", "free_only",'request_interval', 'download_workers'}
+    from .purchase_history import validate_retry
+    validate_retry(options, operation)
+    allowed.add('history_retry')
     if operation == 'archive_discovered':
         allowed.add('retry_episode_id')
         allowed.add('failed_wait')

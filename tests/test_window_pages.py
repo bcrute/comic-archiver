@@ -1287,7 +1287,7 @@ class DashboardTests(PagesCase):
                 self.pages.states[key].account.update(status='held', code='source_refused')
                 self.pages.render()
                 settle()
-                self.assertIn('asked the app to slow down', self.fields(key)['Status'])
+                self.assertIn('declined the request', self.fields(key)['Status'])
                 self.assertEqual((card.action.mapTo(card.widget, QtCore.QPoint(0, 0)).y(),
                                   [(id(name), id(value)) for name, value in card.cells]), before)
                 if folder := os.environ.get('COMIC_LAYOUT_ARTIFACTS'):
@@ -1447,6 +1447,30 @@ class DashboardTests(PagesCase):
             from pathlib import Path
             folder = Path(destination); folder.mkdir(parents=True, exist_ok=True)
             self.assertTrue(self.card.widget.grab().save(str(folder / 'local-verification.png')))
+
+    def test_narrow_card_opens_purchase_history_details_from_the_keyboard(self):
+        from PySide6 import QtTest
+        self.window.resize(800, 1000)
+        self.open()
+        state, card = self.pages.state, self.card
+        state.account.update(status='finished', purchase_history={'status':'partial', 'code':'history_page_repeated'},
+                             can_retry_history=True)
+        self.pages.render()
+        settle()
+        self.assertEqual(self.fields()['Status'], 'Purchase history incomplete')
+        self.assertTrue(card.details.isVisible())
+        card.details.setFocus()
+        QtTest.QTest.keyClick(card.details, QtCore.Qt.Key.Key_Space)
+        settle()
+        self.assertTrue(card.detail_dialog.isVisible())
+        self.assertIn('Some unlocked episodes may be missing.', card.detail_text.text())
+        self.assertTrue(card.retry_history.isVisible())
+        if folder := os.environ.get('COMIC_LAYOUT_ARTIFACTS'):
+            from pathlib import Path
+            self.assertTrue(card.widget.grab().save(str(Path(folder) / 'history-card.png')))
+            self.assertTrue(card.detail_dialog.grab().save(str(Path(folder) / 'history-details.png')))
+        QtTest.QTest.keyClick(card.detail_dialog, QtCore.Qt.Key.Key_Escape)
+        self.assertFalse(card.detail_dialog.isVisible())
 
     def test_status_changes_keep_the_same_widgets_positions_and_single_line_height(self):
         from pathlib import Path
@@ -1720,7 +1744,7 @@ class DashboardTests(PagesCase):
         self.pages.poll()
         self.assertEqual((c.action.text(), c.action.isEnabled()), ('Sign in', True))
         self.assertNotIn('Account', self.fields())
-        self.assertEqual(self.fields()['Status'], 'Tapas signed you out')
+        self.assertEqual(self.fields()['Status'], 'Sign in to continue')
 
     def test_go_that_fails_before_it_returns_still_requires_a_new_signin(self):
         self.actions.reading['site_auth'] = {'status': 'verified'}

@@ -36,7 +36,7 @@ class AppRootTest {
         assertEquals("", signedOut.message)
         val refused = card(UiFixtures.coldStart.copy(signIn = SignInState.Failed("login_required")))
         assertEquals(CardAction.SIGN_IN, refused.action)
-        assertEquals("Tapas signed you out" to true, refused.message to refused.messageError)
+        assertEquals("Sign in to continue" to true, refused.message to refused.messageError)
     }
 
     @Test

@@ -19,7 +19,7 @@ def speed_available(site_key, speed, browser_factory=None):
     return browser_available(browser_factory)
 
 
-def start(workspace, *, browser_factory=None):
+def start(workspace, *, browser_factory=None, retry_history=False):
     from . import sites
     from .worker_host import browser_available
     speed = selected_speed(workspace)
@@ -32,6 +32,9 @@ def start(workspace, *, browser_factory=None):
         raise ArchiveError(say('downloads.fast_mode_needs_an_updated_android'))
     if not (workspace.session / account_ui.SPEED_FILE).exists():
         account_ui.choose_speed(workspace, speed)
+    if retry_history:
+        account_ui.start(workspace, retry_history=True)
+        return
     account_ui.repair_android_list_reads(workspace)
     if list_only(workspace):
         account_ui.start(workspace, list_only=True)

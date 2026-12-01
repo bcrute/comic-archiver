@@ -67,6 +67,16 @@ def library_status(output,session=None):
     root = Path(output)
     with Inventory(root,read_only=True) as inventory:
         result = inventory.status()
+        if result['selected_episodes_by_status'].get('unsupported'):
+            from .download_selection import clause
+            from .inventory import UNSUPPORTED_REASONS
+            excluded = sorted(UNSUPPORTED_REASONS - {'content_unsupported', 'novel'})
+            query = ("SELECT s.title,e.title FROM episodes e JOIN series s ON s.id=e.series_id "
+                     "WHERE e.status='unsupported' AND COALESCE(e.error_code,'') NOT IN ("
+                     + ','.join('?' for _ in excluded) + ') AND ' + clause(inventory.db)
+                     + ' ORDER BY s.title,e.episode_order,e.id LIMIT 16')
+            result['unsupported_titles'] = [f'{series} · {episode}' for series, episode in inventory.db.execute(query, excluded)]
+
     from .estimate import remaining
     result['estimate'] = remaining(result.get('selected_episodes_by_status', result['episodes_by_status']), result.get('selected_series_count', result['series_count']),
                                    result['series_without_scan_checkpoint_count'], result['recent_pace'], result['saved_bytes'])

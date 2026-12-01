@@ -163,7 +163,7 @@ class AndroidCardTests(unittest.TestCase):
         self.registry.account = {'configured': True, 'status': 'held', 'code': 'login_required', 'speed': 'medium'}
         self.worker = {'running': False}
         refused = self.card()
-        self.assertEqual(said(refused), ('Sign in to get started', 'Sign-in needed', ('Webtoon signed you out', True)))
+        self.assertEqual(said(refused), ('Sign in to get started', 'Sign-in needed', ('Sign in to continue', True)))
         self.assertEqual(refused['appearance'], 'attention')
         # The same sign-in read again changes nothing.
         self.assertEqual(said(self.card(signed_in=True)), said(refused))
@@ -182,11 +182,11 @@ class AndroidCardTests(unittest.TestCase):
         self.sign_in()
         self.registry.account = {'configured': True, 'status': 'held', 'code': 'source_refused', 'speed': 'medium'}
         held = self.card()
-        self.assertEqual(said(held), ('Your download is paused', 'Paused', ('Webtoon asked the app to slow down', True)))
-        self.assertEqual(held['rows'][4], {'name': 'Speed', 'value': 'Medium (a slower speed may help)', 'warning': True})
+        self.assertEqual(said(held), ('Your download is paused', 'Paused', ('Webtoon declined the request', True)))
+        self.assertEqual(held['rows'][4], {'name': 'Speed', 'value': 'Medium', 'warning': False})
         self.registry.unreadable = True
         lost = self.card()
-        self.assertEqual(said(lost), ('Status unavailable', 'Status unavailable', ('Webtoon asked the app to slow down', True)))
+        self.assertEqual(said(lost), ('Status unavailable', 'Status unavailable', ('Webtoon declined the request', True)))
         self.assertEqual(lost['message'], 'Could not refresh progress. Start or resume this site to refresh it; '
                                           'your saved work is retained.')
         self.registry.unreadable = False

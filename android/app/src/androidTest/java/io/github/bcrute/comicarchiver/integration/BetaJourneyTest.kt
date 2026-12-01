@@ -465,12 +465,24 @@ class BetaJourneyTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { app.controller.listPreference("tapas", "files") }
             await("refreshed partial Tapas card") {
                 app.controller.state.value.siteCards.firstOrNull { it.site == "tapas" }?.rows?.any {
-                    it.warning && it.value.contains("Incomplete sources: Recent")
+                    it.warning && it.value == "Some lists incomplete"
                 } == true
             }
             click("Downloads")
-            click(By.textContains("Incomplete sources: Recent"), "incomplete Recent list")
+            click("Details")
+            await("incomplete Recent list") { device.hasObject(By.textContains("Incomplete sources: Recent")) }
             assertTrue(device.takeScreenshot(evidence.resolve("partial-account-list.png")))
+            device.pressBack()
+            for (selected in listOf(false, true)) {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    app.controller.chooseComics(selected, "tapas", "1516")
+                }
+                await("issue count follows selection $selected") {
+                    val card = app.controller.state.value.siteCards.firstOrNull { it.site == "tapas" }
+                    card != null && card.issues.firstOrNull { it.reason == "Unsupported format" }?.count ==
+                        (if (selected) "16" else null) && card.details.contains("Some unlocked episodes may be missing.")
+                }
+            }
             assertEquals(0, observe().getInt("asset_requests"))
         }
     }

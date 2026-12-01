@@ -70,7 +70,8 @@ data class SiteCard(val site: String, val name: String, val title: String, val s
                     val action: String = "", val actionText: String = "", val actionEnabled: Boolean = false,
                     val signOut: Boolean = false, val signOutEnabled: Boolean = false,
                     val speed: String = "", val speedEnabled: Boolean = false, val speeds: List<SpeedOption> = emptyList(),
-                    val selection: String = "", val listOnly: Boolean = false, val hasEpisodes: Boolean = false, val hasList: Boolean = false, val bulk: String = "") {
+                    val selection: String = "", val listOnly: Boolean = false, val hasEpisodes: Boolean = false, val hasList: Boolean = false, val bulk: String = "",
+                    val details: String = "", val canRetryHistory: Boolean = false) {
     /** Whether the Library's lists read while [before] was this site's card are out of date now: episodes or a
      *  list have appeared (a cleared list shown again may bring only its series), or a list-only fetch has stopped. */
     fun outdatesLists(before: SiteCard): Boolean = before.site == site && (hasEpisodes && !before.hasEpisodes ||
@@ -119,7 +120,8 @@ data class SiteCard(val site: String, val name: String, val title: String, val s
                                 speed.opt("label") as? String ?: return@mapNotNull null)
                         }
                     },
-                    card.opt("selection") as? String ?: "", card.optBoolean("list_only"), card.optBoolean("has_episodes"), card.optBoolean("has_list"), card.optString("bulk"))
+                    card.opt("selection") as? String ?: "", card.optBoolean("list_only"), card.optBoolean("has_episodes"), card.optBoolean("has_list"), card.optString("bulk"),
+                    card.optString("details"), card.optBoolean("can_retry_history"))
             }
         }
     }

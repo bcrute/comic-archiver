@@ -25,6 +25,7 @@ interface AppController {
     /** A site's card acts on its own site, as each desktop card does, whichever site the other screens show. */
     fun signInSite(key: String) {}
     fun goSite(key: String) {}
+    fun retryHistory(key: String) {}
     fun pauseSite(key: String) {}
     fun speedSite(key: String, value: String) {}
     /** Start or continue every site that can now; the others stay as they are. */

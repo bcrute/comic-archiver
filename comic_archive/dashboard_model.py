@@ -57,7 +57,7 @@ def error_text(code, site='Tapas'):
              'service_unavailable': say('dashboard.the_service_is_temporarily_unavailable_try'),
              'request_unavailable': say('dashboard.this_action_is_unavailable_check_the'),
              'login_required': say('dashboard.your_session_needs_a_fresh_login', site=site),
-             'source_refused': say('dashboard.refused_a_request_check_in_your', site=site, site2=site),
+             'source_refused': say('dashboard.request_declined', site=site),
              'task_failed': say('dashboard.the_task_stopped_completed_archives_and')}
     if code in CLOUD_HINTS:
         return CLOUD_HINTS[code] + say('dashboard.local_episodes_are_retained')
@@ -187,9 +187,11 @@ NOT_DOWNLOADED = {'scheduled': say('dashboard.not_released_yet'),
                   'novel': say('dashboard.novels_this_sites_download_doesnt_support')}
 
 
-def not_downloaded_counts(status):
+def not_downloaded_counts(status, *, selected=False):
     """Raw counts for diagnostic and Android consumers, including ordinary availability states."""
     counts = status.get('episodes_by_status') or {}
+    if selected and isinstance(status.get('selected_episodes_by_status'), dict):
+        counts = status['selected_episodes_by_status']
     reasons = status.get('unsupported_by_reason') if isinstance(status.get('unsupported_by_reason'), dict) else {}
     known = {key: number(reasons.get(key)) for key in NOT_DOWNLOADED}
     return {'locked': number(counts.get('unavailable'))} | known | {
@@ -199,7 +201,7 @@ def not_downloaded_counts(status):
 
 def not_downloaded(status, site):
     """Compact exceptions for the desktop. Ordinary account availability stays in diagnostic counts."""
-    counts = not_downloaded_counts(status)
+    counts = not_downloaded_counts(status, selected=True)
     reasons = status.get('unsupported_by_reason')
     reasons = reasons if isinstance(reasons, dict) else {}
     incomplete = sum(number(reasons.get(key)) for key in ('reader_manifest_incomplete', 'novel_manifest_incomplete'))
@@ -244,8 +246,8 @@ def held_reason(code, site, missing, audit=None):
             return say('dashboard.could_not_be_saved', n=display(cannot), value='episode' if cannot == 1 else 'episodes')
         return (say('dashboard.could_not_be_saved', n=display(missing), value='episode' if missing == 1 else 'episodes') if missing
                 else say('dashboard.completion_needs_another_check'))
-    reasons = {'source_refused': say('dashboard.asked_the_app_to_slow_down', site=site),
-               'source_recovery_limit': say('dashboard.asked_the_app_to_slow_down', site=site),
+    reasons = {'source_refused': say('dashboard.request_declined', site=site),
+               'source_recovery_limit': say('dashboard.request_declined', site=site),
                'source_access_changed': say('dashboard.still_would_not_send_an_episode', site=site),
                # While the connection is still held, the card's Connection row says so; this is for after it changed.
                'network_policy': say('dashboard.the_connection_was_not_wi_fi'),
@@ -533,8 +535,10 @@ def card_summary(s=None, v=None):
         retry = account.get('retry')
         if isinstance(retry, dict):
             text = say('dashboard.waiting_for_wi_fi') if v['allow_visible'] else say('dashboard.waiting_to_retry_automatically')
-            text = v.get('image_retry') or text
+            text = v.get('image_retry') or v.get('source_retry') or text
             label, tone = say('dashboard.waiting'), 'working'
+        elif account.get('history_retry_active') and account.get('phase') == 'series':
+            text = say('dashboard.checking_purchase_history')
         elif v['live_waiting']:
             text, label = say('dashboard.waiting_for_an_update'), say('dashboard.waiting')
         elif account.get('list_only'):
@@ -544,26 +548,18 @@ def card_summary(s=None, v=None):
         else:
             text, label = say('dashboard.checking_and_saving_your_episodes'), say('downloads.working')
         facts[say('dashboard.status')].update(value=text, warning=tone == 'warning')
-    elif (v['state'] == say('dashboard.needs_attention') and
-          (account.get('status') == 'finished' or account.get('episode_list_ready')) and
-          (account.get('lists') or {}).get('partial')):
-        names = _list_names()
-        sources = [names[key] for key in account['lists']['partial'] if key in names]
-        if s.site() == 'Tapas' and (account.get('purchase_history') or {}).get('status') != 'checked':
-            sources.append(say('dashboard.purchase_history'))
-        facts[say('dashboard.status')].update(
-            value=say('dashboard.incomplete_sources', sources=', '.join(sources)), warning=True)
+    elif account.get('status') != 'held' and v.get('incomplete_sources') and v['state'] in (
+            say('dashboard.needs_attention'), say('dashboard.finished'), say('downloads.ready'), say('dashboard.paused')):
+        sources = v['incomplete_sources']
+        text = (say('dashboard.some_lists_incomplete') if len(sources) > 1 else
+                say('dashboard.catalog_check_incomplete') if sources == [say('downloads.public_catalog')] else
+                say('dashboard.source_incomplete', source=sources[0]))
+        facts[say('dashboard.status')].update(value=text, warning=True)
         label, tone = say('dashboard.needs_attention'), 'warning'
     elif account.get('status') == 'stopped' and not v['allow_visible'] and v['state'] == say('dashboard.paused'):
         facts[say('dashboard.status')].update(value=say('dashboard.paused'))
     elif account.get('status') == 'finished' and v['state'] == say('dashboard.finished'):
-        purchase = account.get('purchase_history')
-        incomplete_history = (s.site() == 'Tapas' and (
-            not isinstance(purchase, dict) or purchase.get('status') != 'checked'))
-        if incomplete_history:
-            facts[say('dashboard.status')].update(value=say('dashboard.finished_some_episodes_could_not_be'), warning=True)
-            label, tone = say('dashboard.needs_attention'), 'warning'
-        elif number((account.get('audit') or {}).get('unsupported_recorded_accessible_episode_count')):
+        if v.get('unsupported_selected'):
             facts[say('dashboard.status')].update(value=say('dashboard.finished_some_episodes_could_not_be_2'), warning=True)
             label, tone = say('dashboard.needs_attention'), 'warning'
         elif facts[say('dashboard.status')]['value'] == say('dashboard.done'):
@@ -719,6 +715,10 @@ def view(s, now):
     # Episodes in a form the app can't save yet are missing too, but checking again never saves them: they are told apart.
     cannot_save = number(audit.get('unsupported_recorded_accessible_episode_count'))
     missing = max(0, number(audit.get('missing_recorded_accessible_episode_count')) - cannot_save)
+    selected_counts = status.get('selected_episodes_by_status')
+    if isinstance(selected_counts, dict):
+        cannot_save = min(cannot_save, number(selected_counts.get('unsupported')))
+    v['unsupported_selected'] = cannot_save
     lists = account.get('lists') if isinstance(account.get('lists'), dict) else {}
     list_names = _list_names()
     list_phase = running and account.get('phase') == 'lists'
@@ -738,6 +738,8 @@ def view(s, now):
     between = account['between_steps_seconds'] + since if type(account.get('between_steps_seconds')) is int else None
     retry = account.get('retry') if running and isinstance(account.get('retry'), dict) and type(account['retry'].get('seconds')) is int else None
     retry_in = wait_text(max(0, retry['seconds'] - since) if retry else 0)
+    if retry and retry.get('reason') == 'source':
+        v['source_retry'] = say('dashboard.trying_again_in', delay=retry_in)
     if retry and retry.get('reason') == 'images':
         seconds = max(0, retry['seconds'] - since)
         # Each phrase is asked for by its own code where it is said, so the catalog check can find it.
@@ -801,7 +803,8 @@ def view(s, now):
     if disconnected and running:
         row(say('dashboard.updates'), say('dashboard.delayed_reaching_the_downloader_again'), True)
     elif retry:
-        row(say('dashboard.waiting'), (say('dashboard.asked_the_app_to_wait', site=site) if retry.get('reason') == 'source'
+        row(say('dashboard.waiting'), ((say('dashboard.rate_limited', site=site) if account.get('source_rate_limited')
+                                       else say('dashboard.request_declined', site=site)) if retry.get('reason') == 'source'
                         else say('dashboard.some_images_did_not_arrive') if retry.get('reason') == 'images'
                         else say('dashboard.the_last_step_saved_nothing_new') if retry.get('reason') == 'idle'
                         else say('dashboard.for_wi_fi_or_a_wired') if network_held
@@ -814,10 +817,11 @@ def view(s, now):
             else say('dashboard.finishing_the_current_step'))
     if account_status == 'held' and not needs_login and not running:
         detail = {'series_scan_gap_count': status.get('series_scan_gap_count', 0)} | audit
-        reason = held_reason(account.get('code'), site, missing, detail)
+        reason = (say('dashboard.rate_limited', site=site) if account.get('source_rate_limited')
+                  else held_reason(account.get('code'), site, missing, detail))
         row(say('dashboard.finished') if finished else say('dashboard.stopped'), reason, True)
     elif account.get('code') == 'login_required' and needs_login:
-        row(say('dashboard.stopped'), say('dashboard.signed_you_out', site=site), True)
+        row(say('dashboard.stopped'), say('dashboard.sign_in_to_continue'), True)
     if not running and go_wait:
         row(say('dashboard.continue_in'), wait_text(go_wait))
     if network_held and not running:
@@ -839,9 +843,7 @@ def view(s, now):
     if running and elapsed is not None:
         row(say('dashboard.running_for'), duration(elapsed) + ('' if age is None else
             say('dashboard.last_ago', value=say('dashboard.check_update') if verifying else 'saved', value2=duration(age))))
-    refused = signed_in and account_status == 'held' and account.get('code') in ('source_refused', 'source_recovery_limit')
-    row(say('dashboard.speed'), NONE if not signed_in else
-        SPEED_NAMES[speed] + (say('dashboard.a_slower_speed_may_help') if refused and speed != 'slow' else ''), refused)
+    row(say('dashboard.speed'), SPEED_NAMES[speed] if signed_in else NONE)
     # What arrives, apart from Speed, which paces the requests.
     measured = s.speed() if running and s.saved_at else None
     row(say('dashboard.download_speed'), NONE if measured is None else rate(measured))
@@ -849,6 +851,28 @@ def view(s, now):
     if account_status == 'finished' and cannot_save:
         notes.append(say('dashboard.episodes_use_a_format_the_app', n=display(cannot_save)))
     purchase = account.get('purchase_history')
+    if finished or account.get('episode_list_ready') or account.get('finished_scope_changed'):
+        sources = [list_names.get(key, key) for key in lists.get('partial', [])]
+        for issue in account.get('catalog_issues', []):
+            source = issue['source']
+            if source.startswith('https://'):
+                source = source.rsplit('/', 1)[-1]
+            else:
+                source = source.replace('_', ' ').replace('/', ' / ').title()
+            labels = {'directory_cap': say('dashboard.catalog_limit', source=source),
+                      'list_changed': say('dashboard.directory_changed', source=source),
+                      'unreadable': say('dashboard.source_unreadable', source=source),
+                      'series_unresolved': say('dashboard.catalog_links_unresolved'),
+                      'sitemap_incomplete': say('dashboard.source_incomplete', source=source)}
+            notes.append(labels.get(issue['reason'], say('dashboard.source_incomplete', source=source)))
+        if site == 'Tapas' and (not isinstance(purchase, dict) or purchase.get('status') != 'checked'):
+            sources.append(say('dashboard.purchase_history'))
+            v['history_gap'] = True
+        v['incomplete_sources'] = sources
+        if lists.get('partial') and not v.get('history_gap'):
+            notes.append(say('dashboard.episodes_may_be_missing'))
+        if len(sources) > 1:
+            notes.insert(0, say('dashboard.incomplete_sources', sources=', '.join(sources)))
     if finished and site == 'Tapas' and not isinstance(purchase, dict):
         notes.append(say('dashboard.purchase_history_not_checked'))
     if site == 'Tapas' and isinstance(purchase, dict):
@@ -863,6 +887,17 @@ def view(s, now):
                        'history_checkpoint_unreadable': say('dashboard.purchase_history_progress_could_not_be'),
                        'history_reader_unavailable': say('dashboard.purchase_history_checking_is_unavailable_in')}
             notes.append(reasons.get(purchase.get('code'), say('dashboard.purchase_history_check_incomplete')))
+    details = ([say('dashboard.unlocked_may_be_missing')] if v.get('history_gap') else []) + notes
+    titles = status.get('unsupported_titles')
+    if titles:
+        details.extend([say('dashboard.unsupported_format'), *titles])
+        remaining = (number((status.get('selected_episodes_by_status') or {}).get('unsupported'))
+                     - sum(number(n) for reason, n in (status.get('unsupported_by_reason') or {}).items()
+                           if reason not in ('content_unsupported', 'novel')) - len(titles))
+        if remaining > 0:
+            details.append(say('dashboard.more_episodes', count=display(remaining)))
+    v['status_details'] = '\n'.join(details)
+    v['can_retry_history'] = bool(v.get('history_gap') and account.get('can_retry_history') and v['go_enabled'])
     if notes:
         row(say('dashboard.note'), ' | '.join(notes))
     v['rows'] = list(rows.values())

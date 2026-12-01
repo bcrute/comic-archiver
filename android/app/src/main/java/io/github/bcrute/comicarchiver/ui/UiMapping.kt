@@ -34,7 +34,7 @@ internal fun signInNotice(code: String, site: String): NoticeUi? = when (code) {
     "signin_cancelled" -> null
     "account_mismatch" -> NoticeUi(PublicIssue.LOGIN_REQUIRED, accountMismatchText(site))
     // The site ended the sign-in, or the saved one no longer works: the desktop's card says the same.
-    "login_required" -> NoticeUi(PublicIssue.LOGIN_REQUIRED, say("dashboard.signed_you_out", "site" to site))
+    "login_required" -> NoticeUi(PublicIssue.LOGIN_REQUIRED, say("dashboard.sign_in_to_continue"))
     "signin_unreachable" -> NoticeUi(PublicIssue.JOB_FAILED, say("desktop.the_sign_in_page_could_not", "site" to site))
     "signin_incomplete" -> NoticeUi(PublicIssue.JOB_FAILED, say("signin.incomplete", "site" to site))
     else -> PublicIssue.fromWireName(code)?.let { NoticeUi(it) }
@@ -106,6 +106,7 @@ private fun AppState.siteCard(choice: SiteChoice, controls: Boolean): SiteCardUi
         selection = card?.selection?.takeIf { it.isNotBlank() } ?: say("window.download_all_types"),
         selectionEnabled = controls && !settingsBusy,
         listOnly = card?.listOnly == true, hasEpisodes = card?.hasEpisodes == true, hasList = card?.hasList == true,
+        details = card?.details.orEmpty(), canRetryHistory = controls && card?.canRetryHistory == true,
         action = action,
         actionText = when (action) {
             CardAction.SIGN_IN -> if (checking && !restoring) say("dashboard.signing_in_2") else say("dashboard.sign_in")

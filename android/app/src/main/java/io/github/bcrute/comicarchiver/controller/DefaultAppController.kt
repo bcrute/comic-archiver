@@ -221,6 +221,10 @@ class DefaultAppController(
         if (shown(key)) go() else onOther(key) { if (signedInHere(key)) go() }
     }
 
+    override fun retryHistory(key: String) {
+        if (shown(key)) beginDownload(true) else onOther(key) { if (signedInHere(key)) beginDownload(true) }
+    }
+
     override fun pauseSite(key: String) {
         if (key == location.key) { pause(); return }
         val kept = away.remove(context.app.workspaceFor(key).identity) ?: return
@@ -781,7 +785,9 @@ class DefaultAppController(
         }
     }
 
-    override fun go() {
+    override fun go() = beginDownload(false)
+
+    private fun beginDownload(retryHistory: Boolean) {
         // UI disabling can lag a tap. Admission belongs to the controller, including
         // the interval before the host answers and while observations are stale.
         if (_state.value.settingsBusy || admitted || _state.value.download is DownloadState.Planning ||
@@ -818,7 +824,7 @@ class DefaultAppController(
         poll?.cancel()
         _state.value = _state.value.copy(download = DownloadState.Planning, notice = null,
             admittedAtMillis = SystemClock.elapsedRealtime(), observations = null, statusReadFailed = false)
-        downloads.go result@{ error ->
+        downloads.go(retryHistory) result@{ error ->
             goPending.value = false
             if (version != admissionVersion) return@result
             admitted = error == null

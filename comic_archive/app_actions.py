@@ -120,6 +120,9 @@ class Actions:
     def go(self):
         return self._call('start_account')
 
+    def retry_purchase_history(self):
+        return self._call('start_account', retry_history=True)
+
     def get_episode_list(self):
         return self._call('start_account', list_only=True)
 

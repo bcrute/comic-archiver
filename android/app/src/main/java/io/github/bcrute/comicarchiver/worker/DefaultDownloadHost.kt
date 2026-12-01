@@ -36,12 +36,12 @@ class DefaultDownloadHost(
         scope.launch(Dispatchers.IO) { startWorker() }
     }
 
-    override fun go(onResult: (String?) -> Unit) {
+    override fun go(retryHistory: Boolean, onResult: (String?) -> Unit) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val error = actions.withLock {
                 withContext(Dispatchers.IO) { try {
                     startService()
-                    DownloadCommands(bridge, workspaceRoot(), workerArgs()).go()
+                    DownloadCommands(bridge, workspaceRoot(), workerArgs()).go(retryHistory)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

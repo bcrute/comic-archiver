@@ -27,7 +27,7 @@ from .support_log import DOWNLOAD_LOG, describe
 LOG = logging.getLogger(DOWNLOAD_LOG)
 LOG.addHandler(logging.NullHandler())
 STATE_FILE = 'download.sqlite3'
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 STATUSES = ('running', 'waiting', 'held', 'stopped', 'finished')
 STAGES = ('lists', 'series', 'archive', 'verify', 'finished')
 # A hold is something the person must fix; each has its reason on its site card (dashboard_model.held_reason).
@@ -65,7 +65,8 @@ TASK = re.compile(r'job-[a-f0-9]{24}')
 # What later versions added to the record's state, for a record an earlier one made. retry_owed: a list round
 # began over a check that had found episodes missing, and the next Go still owes them their retry.
 # steps_since_start: the list reads and series checks that ended by themselves since the last Go.
-ADDED_STATE = (('list_only', 'INTEGER NOT NULL DEFAULT 0 CHECK (list_only IN (0, 1))'),
+ADDED_STATE = (('history_retry', 'TEXT'), ('finished_scope_changed', 'INTEGER NOT NULL DEFAULT 0'),
+               ('source_rate_limited', 'INTEGER NOT NULL DEFAULT 0'), ('list_only', 'INTEGER NOT NULL DEFAULT 0 CHECK (list_only IN (0, 1))'),
                ('retry_owed', 'INTEGER NOT NULL DEFAULT 0 CHECK (retry_owed IN (0, 1))'),
                ('steps_since_start', 'INTEGER NOT NULL DEFAULT 0 CHECK (steps_since_start >= 0)'))
 # The three records 0.2 kept, moved into this one at the first open after the update (each under its lock).
@@ -92,6 +93,9 @@ CREATE TABLE state (
   failed_retries INTEGER NOT NULL DEFAULT 0 CHECK (failed_retries >= 0),
   episodes_waiting INTEGER NOT NULL DEFAULT 0 CHECK (episodes_waiting >= 0),
   audit TEXT,
+  history_retry TEXT,
+  source_rate_limited INTEGER NOT NULL DEFAULT 0,
+  finished_scope_changed INTEGER NOT NULL DEFAULT 0,
   list_only INTEGER NOT NULL DEFAULT 0 CHECK (list_only IN (0, 1)),
   retry_owed INTEGER NOT NULL DEFAULT 0 CHECK (retry_owed IN (0, 1)),
   steps_since_start INTEGER NOT NULL DEFAULT 0 CHECK (steps_since_start >= 0),
@@ -278,6 +282,7 @@ def _save(db, value, why=None):
                'idle_waits=:idle_waits, network_waits=:network_waits, source_probes=:source_probes, '
                'source_delay=:source_delay, source_episode=:source_episode, failed_retries=:failed_retries, '
                'episodes_waiting=:episodes_waiting, audit=:audit, list_only=:list_only, retry_owed=:retry_owed, '
+               'history_retry=:history_retry, finished_scope_changed=:finished_scope_changed, source_rate_limited=:source_rate_limited, '
                'steps_since_start=:steps_since_start, trimmed_at=:trimmed_at, updated_at=:updated_at '
                'WHERE id=1', value)
 
@@ -342,7 +347,7 @@ def _hold(value, code):
 
 
 def _forgiven(value):
-    value.update(idle_waits=0, network_waits=0, source_probes=0, failed_retries=0)
+    value.update(idle_waits=0, network_waits=0, source_probes=0, failed_retries=0, source_rate_limited=0)
 
 
 def _valid(result, task):
@@ -427,6 +432,7 @@ def _connection(value, result):
 
 def _refused(value, task, result):
     value['source_probes'] += 1
+    value['source_rate_limited'] = int(isinstance(result, dict) and result.get('source_http_status') == 429)
     episode = result.get('source_retry_episode_id') if isinstance(result, dict) else None
     later = _retry_after(result)
     if (isinstance(episode, str) and EPISODE.fullmatch(episode) and result.get('source_http_status') == 403
@@ -495,6 +501,7 @@ def _settle(db, value, task, response, session):
         if not isinstance(result, dict) or 'status' in result:
             _failed(value, 'task_result_invalid')
             return
+        value['history_retry'] = None
         value['audit'] = {key: result[key] for key in AUDIT_KEYS if type(result.get(key)) is int and result[key] >= 0}
         LOG.info('download: the check counted ' + ', '.join(f'{key} {n}' for key, n in sorted(value['audit'].items())))
         value['failed_retries'] = 0
@@ -555,6 +562,8 @@ def _settle(db, value, task, response, session):
         if value['status'] == 'running':
             _wait(value, 'images', wait)
         return
+    if task['kind'] == 'series' and task['options'].get('history_retry') and result['status'] == 'finished':
+        return  # A terminal history page can legitimately add zero series.
     if not done and task['kind'] in ('download', 'series', 'probe'):
         if value['idle_waits'] >= len(IDLE_WAITS):
             _hold(value, 'no_progress')
@@ -564,8 +573,44 @@ def _settle(db, value, task, response, session):
                 _wait(value, 'idle', IDLE_WAITS[value['idle_waits'] - 1])
 
 
+def _next_history_retry(db, value, session, library):
+    from . import purchase_history
+    token = value['history_retry']
+    list_only = bool(value['list_only'])
+    with Inventory(library, read_only=True) as inventory:
+        active = inventory.db.execute("SELECT value FROM settings WHERE key='history_retry_id'").fetchone()
+        initialized = active is not None and active[0] == token
+        checking = (not initialized or purchase_history.pending(inventory)
+                    or bool(purchase_history.retry_series(inventory, list_only=list_only)))
+        episodes = (purchase_history.retry_episodes(inventory, token, inventory.pending())
+                    if initialized and not list_only else [])
+    options, speed = _pace(session)
+    value['episodes_waiting'] = len(episodes)
+    if checking:
+        value['stage'] = 'series'
+        _reserve(db, 'series', 'sync', SERIES_CHECK | dict(history_retry=token, history_round=value['round_started_at'],
+                                                           all_series=list_only, metadata_speed=speed))
+    elif episodes:
+        value['stage'] = 'archive'
+        options['history_retry'] = token
+        if value['source_episode'] and any(row['id'] == value['source_episode'] for row in episodes):
+            _reserve(db, 'probe', 'archive_discovered', options | dict(limit=1, retry_episode_id=value['source_episode']))
+        else:
+            _reserve(db, 'download', 'archive_discovered', options)
+    elif list_only or value['finished_scope_changed']:
+        value.update(status='stopped', stage='archive', history_retry=None, code=None, wait_until=None, source_episode=None)
+    else:
+        # Acquisition may have found another inaccessible format or exhausted an episode's retries.
+        # The normal local completion check reads the index without opening any archive or provider.
+        value['stage'] = 'verify'
+        _reserve(db, 'audit', 'audit_account', {})
+
+
 def _next(db, value, session, library):
     """Reserve the next step, or move the round on; what the library has waiting decides which."""
+    if value['history_retry']:
+        _next_history_retry(db, value, session, library)
+        return
     list_only = bool(value['list_only'])
     waiting = _inventory(library, all_series=True) if list_only else _inventory(library)
     value['episodes_waiting'] = waiting['pending']
@@ -836,7 +881,7 @@ def _move_old(session, library, root):
         value = {'status': 'stopped', 'code': None, 'stage': 'lists', 'round_started_at': now,
                  'stretch_started_at': now, 'wait_until': None, 'go_after': None, 'idle_waits': 0, 'network_waits': 0,
                  'source_probes': 0, 'source_delay': MIN_SOURCE_DELAY, 'source_episode': None, 'failed_retries': 0,
-                 'episodes_waiting': 0, 'audit': None, 'list_only': 0, 'retry_owed': 0, 'steps_since_start': 0,
+                 'episodes_waiting': 0, 'audit': None, 'history_retry': None, 'finished_scope_changed': 0, 'source_rate_limited': 0, 'list_only': 0, 'retry_owed': 0, 'steps_since_start': 0,
                  'trimmed_at': None}
         try:
             if _instant(export['started_at']) <= _now():
@@ -998,10 +1043,42 @@ def _restart_series_checks(library, must):
             raise
 
 
+def retry_purchase_history(session, library):
+    from .purchase_history import summary
+    if sites.of_session(Path(session)) != sites.DEFAULT:
+        raise ArchiveError('Purchase history is unavailable for this site.')
+
+    def begin(db, value, root):
+        if value and value['history_retry']:
+            return
+        if (not value or _outstanding(db) or not (value['status'] == 'finished' or
+                value['status'] == 'stopped' and (value['list_only'] or value['finished_scope_changed']) and value['stage'] == 'archive')):
+            raise LibraryBusy('Finish the current round before retrying purchase history.')
+        with Inventory(library, read_only=True) as inventory:
+            if summary(inventory).get('status') == 'checked':
+                return
+        _forgiven(value)
+        value.update(history_retry=secrets.token_hex(12), status='running', stage='series', code=None,
+                     wait_until=None, stretch_started_at=_stamp())
+        if value['go_after'] and _instant(value['go_after']) > _now():
+            value.update(status='waiting', code='source', wait_until=value['go_after'])
+        _save(db, value, 'Retry purchase history')
+    _transaction(session, library, begin)
+
+
+
 def start(session, library=Path('Library'), *, list_only=False):
     """Go: continue from wherever the download stopped, start a new round after a finished one, or begin."""
     def go(db, value, root):
         outstanding = _outstanding(db)  # A damaged step is part of the controller record.
+        if value and value['history_retry']:
+            if value['status'] not in ('running', 'waiting'):
+                _forgiven(value)
+                value.update(status='running', stretch_started_at=_stamp(), code=None, wait_until=None)
+                if value['go_after'] and _instant(value['go_after']) > _now():
+                    value.update(status='waiting', code='source', wait_until=value['go_after'])
+                _save(db, value, 'Continue purchase history')
+            return
         if list_only and (outstanding is not None or value is not None and value['status'] in ('running', 'waiting')):
             raise LibraryBusy('Pause this provider and wait for the current step before getting its episode list.')
         now = _stamp()
@@ -1037,7 +1114,7 @@ def start(session, library=Path('Library'), *, list_only=False):
                     value['stage'] = 'series'
                 elif episodes:
                     value['stage'] = 'archive'
-        value.update(status='running', code=None, wait_until=None, stretch_started_at=now, idle_waits=0,
+        value.update(status='running', code=None, wait_until=None, finished_scope_changed=0, stretch_started_at=now, idle_waits=0,
                      list_only=int(list_only), retry_owed=int(list_only and owed), steps_since_start=0,
                      network_waits=0, source_probes=0, failed_retries=0)
         if value['go_after'] and _now() < _instant(value['go_after']):
@@ -1116,6 +1193,8 @@ def change_speed(session, library, save, wait, can_resume, *, selection=False):
                 value.update(status='stopped', code=None, wait_until=None,
                              go_after=max(deadlines, key=_instant) if deadlines else None)
             if selection:
+                if value['status'] == 'finished':
+                    value['finished_scope_changed'] = 1
                 value['audit'] = None  # Completion must reflect the newly selected scope.
                 audit_cancelled = task is not None and task['kind'] == 'audit' and _cancelled(response, current)
                 if (value['status'] == 'finished' or value['code'] == 'archive_incomplete' or audit_cancelled):
@@ -1261,6 +1340,11 @@ def status(session, library=Path('Library')):
     stage = value['stage']
     result['phase'] = ('existing_backlog' if stage == 'lists' and not read and value['episodes_waiting']
                        and not value['list_only'] else stage)
+    if value['finished_scope_changed'] and value['status'] == 'stopped':
+        result['finished_scope_changed'] = True
+    if value['history_retry']:
+        result['history_retry_active'] = True
+        result['phase'] = stage
     if task is not None and task['kind'] in ('download', 'probe') and result['phase'] != 'existing_backlog':
         result['phase'] = 'archive'
     result['lists'] = {'checked': len(read), 'total': len(categories), 'since_start': value['steps_since_start']}
@@ -1273,6 +1357,8 @@ def status(session, library=Path('Library')):
         result['episode_list_partial'] = bool(partial_lists)
     if stage == 'lists' and len(read) < len(categories):
         result['lists']['current'] = next(c for c in categories if c not in read)
+    if value['code'] in ('source', 'source_refused') and value['source_rate_limited']:
+        result['source_rate_limited'] = True
     if value['status'] == 'held':
         result['code'] = value['code']
     if value['status'] == 'waiting':
@@ -1297,7 +1383,22 @@ def status(session, library=Path('Library')):
             with Inventory(library, read_only=True) as inventory:
                 if result.get('retry', {}).get('reason') == 'images' and inventory.only_one_page_waiting():
                     result['retry']['pages_left'] = 1
+                if 'public_catalog' in partial_lists:
+                    from .tapas_catalog import coverage
+                    issues = coverage(inventory.db, value['round_started_at'])
+                    if issues:
+                        result['catalog_issues'] = issues
+                        if all(issue['reason'] == 'directory_cap' for issue in issues):
+                            partial_lists.remove('public_catalog')
+                            if not partial_lists:
+                                result['lists'].pop('partial', None)
+                            if value['list_only']:
+                                result['episode_list_partial'] = bool(partial_lists)
                 purchase = summary(inventory)
+                if (sites.of_session(Path(session)) == sites.DEFAULT and not value['history_retry'] and task is None
+                        and (value['status'] == 'finished' or result.get('episode_list_ready') or result.get('finished_scope_changed'))
+                        and purchase.get('status') != 'checked'):
+                    result['can_retry_history'] = True
                 if result.get('episode_list_ready') and inventory.scan_gaps(all_series=True):
                     result['episode_list_partial'] = True
         except (ArchiveError, sqlite3.DatabaseError):

@@ -213,7 +213,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                        max_pages=None, max_bytes=None, max_seconds=None, free_only=False,
                        min_free_bytes=256 * 1024 * 1024, _refresh=None,
                        download_workers=1, _pipeline=False, _scan_only=False,
-                       retry_episode_id=None, failed_wait=False):
+                       retry_episode_id=None, failed_wait=False, history_retry=None):
     from .downloads import adapter_profile, validate_download_workers
     from .network import NetworkPolicyHold, bind_adapter
     bind_adapter(adapter, output)
@@ -271,7 +271,11 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
         workers_used = 0
 
         def pending():
-            return inventory.pending(free_only)
+            rows = inventory.pending(free_only)
+            if history_retry:
+                from .purchase_history import retry_episodes
+                return retry_episodes(inventory, history_retry, rows)
+            return rows
 
         def enrich_metadata(series_key,store):
             budget.check()
@@ -672,7 +676,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
             if isinstance(assets,Transport):assets.metrics=previous_transport_metrics
 
 
-def sync(adapter, output=Path("Library"), report=None, categories=None, include_history=False,history_pages=100,history_resume=False,scan_limit=None,refresh_lists=True,scan_only=False,metadata_speed='normal', history_round=None, all_series=False, catalog_round=None, **options):
+def sync(adapter, output=Path("Library"), report=None, categories=None, include_history=False,history_pages=100,history_resume=False,scan_limit=None,refresh_lists=True,scan_only=False,metadata_speed='normal', history_round=None, all_series=False, catalog_round=None, history_retry=None, **options):
     """Refresh observed lists and watched series, reserving time to archive.
 
     Bounded runs spend at most half their time on metadata. Successful series
@@ -718,7 +722,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             from .purchase_history import reconcile
             job_progress(inventory.root, run_id, phase='purchase_history')
             try:
-                purchase_check.update(reconcile(adapter, inventory, history_round, budget.check, pages=1, links=10))
+                purchase_check.update(reconcile(adapter, inventory, history_round, budget.check, pages=1, links=10, **({'retry': history_retry} if history_retry else {})))
             except ArchiveError as error:
                 # A purchase-history page the site answered with an error must not keep the lists and the series
                 # from being read. It stays pending, so every later step of the round asks for it again.
@@ -855,11 +859,17 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                                   'boundary_observed': library.get('boundary_observed') is True,
                                   'complete': complete,
                                   'observed_series_count': len(observed)})
+        if history_retry:
+            from .purchase_history import retry_series
+            priority_candidates = retry_series(inventory, list_only=all_series)
         candidates = (inventory.scan_candidates(scan_limit, all_series=all_series) if priority_candidates is None
                       else priority_candidates[:scan_limit])
         scan_counts['series_check_target_count'] = len(candidates)
         set_aside_streak = []
         def series_checkpoint(series_id, held=False):
+            if history_retry:
+                with inventory.db:
+                    inventory.db.execute('UPDATE history_retry_series SET checked=1 WHERE id=?', (series_id,))
             if not held:
                 set_aside_streak.clear()
             scan_counts['series_checks_completed'] += 1
@@ -958,12 +968,13 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             # Nothing else was left for this step to do, so the page's own error is the step's.
             raise history_skipped[0]
         from .purchase_history import pending as history_pending
-        if not history_pending(inventory) and not any(r.get('catalog_pending') for r in reading_lists):
+        if not history_retry and not history_pending(inventory) and not any(r.get('catalog_pending') for r in reading_lists):
             inventory.finish_scan_cycle(all_series=all_series)
     def refresh(inventory, budget, run_id):
         # Establish the persistent cycle before list pagination can exhaust
         # its window; newly observed series then contribute to remaining work.
-        inventory.scan_candidates(all_series=all_series)
+        if not history_retry:
+            inventory.scan_candidates(all_series=all_series)
         history_pages_before = 0
         if history_round is not None:
             from .purchase_history import state as history_state
@@ -1021,6 +1032,8 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
         other = isinstance(getattr(adapter, 'site', None), sites.Site) and adapter.site != sites.DEFAULT
         transport.interval = relative_policy(metadata_speed, other_site=other)['metadata_interval']
     try:
+        if history_retry:
+            options['history_retry'] = history_retry
         return archive_discovered(adapter, output, report, _refresh=refresh, _scan_only=scan_only, **options)
     finally:
         adapter.metadata_interval = previous

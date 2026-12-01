@@ -213,9 +213,11 @@ def _change_setting(workspace, save_choice, *, closing, selection=False, on_stop
         raise error_type('unavailable') from None
 
 
-def start(workspace, *, list_only=False):
+def start(workspace, *, list_only=False, retry_history=False):
     """Go: the download continues from where it stopped, or starts; the chosen speed holds from its next step."""
-    if list_only:
+    if retry_history:
+        download_control.retry_purchase_history(workspace.session, workspace.library)
+    elif list_only:
         download_control.start(workspace.session, workspace.library, list_only=True)
     else:
         download_control.start(workspace.session, workspace.library)
@@ -341,6 +343,11 @@ def status(workspace, since=None):
     for key in ('lists', 'retry', 'go_after_seconds'):
         if key in state:
             result[key] = state[key]
+    for key in ('can_retry_history', 'history_retry_active', 'finished_scope_changed', 'source_rate_limited'):
+        if state.get(key) is True:
+            result[key] = True
+    if state.get('catalog_issues'):
+        result['catalog_issues'] = state['catalog_issues']
     if state.get('list_only') is True:
         result.update(list_only=True, episode_list_ready=state.get('episode_list_ready') is True,
                       episode_list_partial=state.get('episode_list_partial') is True)

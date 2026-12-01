@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -194,6 +195,20 @@ private fun SiteCardView(
             Box(Modifier.fillMaxWidth().height(1.dp).background(rule))
             Text(card.status, color = if (card.statusWarning) error else c.text,
                 modifier = Modifier.testTag("card-status-${card.site}"))
+            if (card.details.isNotBlank()) {
+                var detailsOpen by remember(card.site) { mutableStateOf(false) }
+                TextButton(onClick = { detailsOpen = true }) { Text(say("dashboard.details"), color = c.text) }
+                if (detailsOpen) AlertDialog(onDismissRequest = { detailsOpen = false },
+                    title = { Text(card.name) },
+                    text = { Text(card.details, Modifier.verticalScroll(rememberScrollState())) },
+                    dismissButton = {
+                        if (card.canRetryHistory) TextButton(onClick = {
+                            detailsOpen = false
+                            onListAction(card.site, "retry_history")
+                        }) { Text(say("dashboard.retry_purchase_history")) }
+                    },
+                    confirmButton = { TextButton(onClick = { detailsOpen = false }) { Text(say("dashboard.done")) } })
+            }
             if (card.message.isNotBlank()) Text(card.message, color = if (card.messageError) error else c.text,
                 modifier = Modifier.testTag("card-message-${card.site}").semantics { liveRegion = LiveRegionMode.Polite })
             var menu by remember(card.site) { mutableStateOf(false) }

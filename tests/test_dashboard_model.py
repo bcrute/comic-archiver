@@ -71,7 +71,7 @@ class WordingTests(unittest.TestCase):
 
     def test_a_refusal_is_worded_for_its_code_and_names_the_open_site(self):
         self.assertEqual(model.error_text('login_required', 'Webtoon'), 'Your Webtoon session needs a fresh login.')
-        self.assertIn('Tapas refused a request', model.error_text('source_refused'))
+        self.assertIn('Tapas declined the request', model.error_text('source_refused'))
         self.assertEqual(model.error_text('library_busy'), 'An import is active. Try again after this batch finishes.')
         self.assertEqual(model.error_text('cloud_cap'), model.CLOUD_HINTS['cloud_cap'] + ' Local episodes are retained.')
         self.assertEqual(model.error_text('anything else'), 'The action could not be completed.')
@@ -132,8 +132,8 @@ class WordingTests(unittest.TestCase):
         cases = {('archive_incomplete', 1): '1 episode could not be saved',
                  ('archive_incomplete', 3): '3 episodes could not be saved',
                  ('archive_incomplete', 0): 'Completion needs another check',
-                 ('source_refused', 0): 'Tapas asked the app to slow down',
-                 ('source_recovery_limit', 0): 'Tapas asked the app to slow down',
+                 ('source_refused', 0): 'Tapas declined the request',
+                 ('source_recovery_limit', 0): 'Tapas declined the request',
                  ('source_access_changed', 0): 'Tapas still would not send an episode after waiting',
                  ('network_policy', 0): 'The connection was not Wi-Fi or wired',
                  ('network_unavailable', 0): 'Tapas could not be reached several times in a row',
@@ -280,7 +280,7 @@ class ButtonTests(unittest.TestCase):
         self.assertEqual(action(view(account=account(), status={'worker': {'reported_state': 'busy'}}))[0], 'pause')
         relogin = view(account={'status': 'held', 'code': 'login_required'})
         self.assertEqual(action(relogin), ('signin', 'Sign in', True))
-        self.assertEqual(fields(relogin)['Status'], ('Tapas signed you out', True))
+        self.assertEqual(fields(relogin)['Status'], ('Sign in to continue', True))
 
     def test_a_saved_sign_in_the_site_no_longer_knows_asks_for_a_sign_in_before_go(self):
         expired = view(site_auth={'status': 'expired'})
@@ -303,7 +303,7 @@ class ButtonTests(unittest.TestCase):
                 self.assertFalse(failed['go_enabled'])
                 self.assertEqual(action(failed), ('signin', 'Sign in', True))
                 self.assertEqual(failed['session'], 'Tapas · Sign-in needed')
-                self.assertEqual(fields(failed)['Status'], ('Tapas signed you out', True))
+                self.assertEqual(fields(failed)['Status'], ('Sign in to continue', True))
                 # Signing in again clears the old failure; repeating its result does not.
                 s.received_site_auth({'status': 'running'}, NOW + 3)
                 s.received_site_auth({'status': 'connected'}, NOW + 4)
@@ -448,7 +448,7 @@ class CardSummaryTests(unittest.TestCase):
                 self.assertEqual(shown['Status'][0], 'Getting episode list')
                 self.assertEqual([shown[name][0] for name in ('Time left', 'Space', 'Download speed')], ['—'] * 3)
                 self.assertEqual(action(v), ('pause', 'Pause', True))
-        s.account.update(status='stopped', episode_list_ready=True, episode_list_partial=True)
+        s.account.update(status='stopped', episode_list_ready=True, episode_list_partial=True, purchase_history={'status': 'checked'})
         v = model.view(s, NOW)
         self.assertEqual(fields(model.card_summary(s, v))['Status'][0], 'Partial episode list ready')
         self.assertEqual(action(v), ('go', 'Start', True))
@@ -459,17 +459,18 @@ class CardSummaryTests(unittest.TestCase):
         summary = model.card_summary(s, model.view(s, NOW))
         self.assertEqual(summary['state'], 'Needs attention')
         message, warning = fields(summary)['Status'][:2]
-        self.assertIn('Recent', message)
-        self.assertIn('Free episodes', message)
+        self.assertEqual(message, 'Some lists incomplete')
+        self.assertIn('Recent, Free episodes', model.view(s, NOW)['status_details'])
         self.assertTrue(warning)
 
     def test_simple_cards_keep_real_errors_and_incomplete_completion_visible(self):
         cases = [
             (state(account=account(status='stopped')), 'Paused'),
-            (state(account=account(status='held', code='source_refused')), 'Tapas asked the app to slow down'),
-            (state(account=account(retry={'reason': 'source', 'seconds': 300})), 'Waiting to retry automatically'),
+            (state(account=account(status='held', code='source_refused')), 'Tapas declined the request'),
+            (state(account=account(status='held', code='source_refused', source_rate_limited=True)), 'Tapas limited requests'),
+            (state(account=account(retry={'reason': 'source', 'seconds': 300})), 'Trying again in about 5 minutes'),
             (state(account=account(status='finished', purchase_history={'status': 'partial',
-                         'code': 'history_rows_unverified'})), 'Finished; some episodes could not be checked'),
+                         'code': 'history_rows_unverified'})), 'Purchase history incomplete'),
             (state(account=account(status='finished', purchase_history={'status': 'checked'})), 'This run is complete'),
         ]
         for s, expected in cases:
@@ -595,7 +596,7 @@ class StatusTests(unittest.TestCase):
                   {'Status': ('This computer cannot tell whether its connection is metered (a VPN can cause this); '
                                   'saving waits for Wi-Fi or a wired connection', True)}),
                  ({'account': {'status': 'held', 'code': 'source_refused'}},
-                  {'Status': ('Tapas asked the app to slow down', True), 'Speed': ('Fast (a slower speed may help)', True)}),
+                  {'Status': ('Tapas declined the request', True), 'Speed': ('Fast', False)}),
                  ({'account': {'status': 'stopped', 'go_after_seconds': 600}, 'account_at': NOW},
                   {'Status': ('Continue in about 10 minutes', False)}),
                  ({'account': {'status': 'finished'}},
@@ -669,6 +670,18 @@ class StatusTests(unittest.TestCase):
         self.assertEqual([(row['reason'], row['count']) for row in every['not_downloaded']],
                          [('Download errors', '2'), ('Incomplete content', '3'),
                           ('Access not confirmed', '2'), ('Unsupported format', '1')])
+
+    def test_finished_history_gap_and_selected_issues_are_independent(self):
+        s = state(account=account(status='finished', purchase_history={'status': 'partial',
+                                  'code': 'history_page_repeated'}))
+        s.status['episodes_by_status'] = {'archived': 1409, 'unsupported': 16}
+        for selected in (16, 0, 16):
+            s.status['selected_episodes_by_status'] = {'archived': 1409, 'unsupported': selected}
+            s.status['unsupported_by_reason'] = {'content_unsupported': selected}
+            v = model.view(s, NOW)
+            self.assertEqual(fields(model.card_summary(s, v))['Status'][:2], ('Purchase history incomplete', True))
+            self.assertIn('Some unlocked episodes may be missing.', v['status_details'])
+            self.assertEqual(v['not_downloaded'], [{'reason': 'Unsupported format', 'count': '16'}] if selected else [])
 
     def test_set_aside_series_are_listed_in_series_with_why(self):
         gap = {'source_series_id': '42', 'observed_at': '2026-11-16T00:00:00+00:00'}
@@ -875,7 +888,7 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(fields(view(account=account(), offline=True))['Status'], ('Delayed: reaching the downloader again', True))
         self.assertIn('Delayed', fields(view(account=account(), refreshed_at=NOW - model.DELAYED_SECONDS))['Status'][0])
         self.assertEqual(fields(view(account=account(), offline=True))['Step'][0], '—')
-        for reason, said in (('source', 'Tapas asked the app to wait; carries on in about a minute'),
+        for reason, said in (('source', 'Tapas declined the request; carries on in about a minute'),
                              ('images', 'Some images did not arrive; carries on in about a minute'),
                              ('idle', 'The last step saved nothing new; carries on in about a minute'),
                              ('network', 'The connection to Tapas was interrupted; carries on in about a minute')):

@@ -116,6 +116,9 @@ def _execute(adapter, request, *, fast_session=None, upload_first=True, audit_pr
                 result = _execute(adapter, request, fast_session=fast_session, upload_first=False, library=library)
                 return result | {'cloud_upload_error_code': held} if isinstance(result, dict) else result
         allowed = {"limit", "max_pages", "max_bytes", "max_seconds", "free_only",'request_interval', 'download_workers'}
+        from .purchase_history import validate_retry
+        validate_retry(args, operation)
+        allowed.add('history_retry')
         if operation == 'archive_discovered':
             allowed.add('retry_episode_id')
             allowed.add('failed_wait')

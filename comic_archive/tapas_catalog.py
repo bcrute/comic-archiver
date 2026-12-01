@@ -129,6 +129,12 @@ def prepare(db, round_id):
     db.execute('CREATE TABLE IF NOT EXISTS catalog_sources (source TEXT PRIMARY KEY, page INTEGER DEFAULT 0, '
                'total INTEGER, done INTEGER DEFAULT 0, partial INTEGER DEFAULT 0)')
     db.execute('CREATE TABLE IF NOT EXISTS catalog_links (url TEXT PRIMARY KEY, modified TEXT, done INTEGER DEFAULT 0)')
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog_issues'").fetchone():
+        with db:
+            db.execute('CREATE TABLE catalog_issues (source TEXT, reason TEXT, PRIMARY KEY(source,reason))')
+            db.execute("INSERT INTO catalog_issues SELECT source,'unknown' FROM catalog_sources WHERE partial=1")
+            db.execute("INSERT INTO catalog_issues SELECT 'sitemap','series_unresolved' WHERE EXISTS "
+                       "(SELECT 1 FROM catalog_links WHERE done=2)")
     db.execute('CREATE INDEX IF NOT EXISTS catalog_pending ON catalog_links(done)')
     db.execute('CREATE TABLE IF NOT EXISTS catalog_seen (source TEXT, id TEXT, PRIMARY KEY(source,id))')
     db.execute('CREATE INDEX IF NOT EXISTS catalog_seen_id ON catalog_seen(id)')
@@ -136,10 +142,21 @@ def prepare(db, round_id):
     row = db.execute("SELECT value FROM settings WHERE key='public_catalog_round'").fetchone()
     if row is None or row[0] != round_id:
         with db:
-            for table in ('catalog_sources', 'catalog_links', 'catalog_seen'):
+            for table in ('catalog_sources', 'catalog_links', 'catalog_seen', 'catalog_issues'):
                 db.execute('DELETE FROM ' + table)
             db.executemany('INSERT INTO catalog_sources(source) VALUES (?)', [(s,) for s in (INDEX, *SECTIONS)])
             db.execute("INSERT OR REPLACE INTO settings VALUES ('public_catalog_round',?)", (round_id,))
+
+
+def coverage(db, round_id):
+    """Read the current round's source evidence. An older receipt has no known cause."""
+    row = db.execute("SELECT value FROM settings WHERE key='public_catalog_round'").fetchone()
+    if not row or row[0] != round_id or not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog_issues'").fetchone():
+        return []
+    return [dict(source=row[0], reason=row[1]) for row in
+            db.execute('SELECT source,reason FROM catalog_issues ORDER BY source,reason')]
+
 
 
 def reconcile(adapter, inventory, round_id, check, *, steps=8):
@@ -176,7 +193,12 @@ def reconcile(adapter, inventory, round_id, check, *, steps=8):
                     db.executemany('INSERT OR IGNORE INTO catalog_sources(source) VALUES (?)', [(s,) for s in partitions])
                     added = db.executemany('INSERT OR IGNORE INTO catalog_seen VALUES (?,?)',
                                            [(source, key) for key, _ in cards]).rowcount
-                    partial = added != len(cards) or previous not in (None, total) or total == 10_000
+                    changed = added != len(cards) or previous not in (None, total)
+                    if changed:
+                        db.execute("INSERT OR IGNORE INTO catalog_issues VALUES (?,'list_changed')", (source,))
+                    if total == 10_000:
+                        db.execute("INSERT OR IGNORE INTO catalog_issues VALUES (?,'directory_cap')", (source,))
+                    partial = changed or total == 10_000
                     db.execute('UPDATE catalog_sources SET page=?,total=?,done=?,partial=MAX(partial,?) WHERE source=?',
                                (page + 1, total, last, partial, source))
             else:
@@ -205,14 +227,18 @@ def reconcile(adapter, inventory, round_id, check, *, steps=8):
                                  'JOIN series s ON s.id=c.series_id WHERE l.done=0')
                         db.execute("INSERT OR IGNORE INTO catalog_seen SELECT 'sitemap',s.id" + known)
                         db.execute('UPDATE catalog_links SET done=1 WHERE url IN (SELECT l.url' + known + ')')
+                    if partial:
+                        db.execute("INSERT OR IGNORE INTO catalog_issues VALUES (?,'sitemap_incomplete')", (source,))
                     db.execute('UPDATE catalog_sources SET done=1,partial=? WHERE source=?', (partial, source))
         except ArchiveError as error:
             if stops_the_step(error):
                 raise
             with db:
                 if link is None:
+                    db.execute("INSERT OR IGNORE INTO catalog_issues VALUES (?,'unreadable')", (source_row[0],))
                     db.execute('UPDATE catalog_sources SET done=1,partial=1 WHERE source=?', (source_row[0],))
                 else:
+                    db.execute("INSERT OR IGNORE INTO catalog_issues VALUES ('sitemap','series_unresolved')")
                     db.execute('UPDATE catalog_links SET done=2 WHERE url=?', (link[0],))
     pending = bool(db.execute('SELECT 1 FROM catalog_sources WHERE done=0 LIMIT 1').fetchone()
                    or db.execute('SELECT 1 FROM catalog_links WHERE done=0 LIMIT 1').fetchone())

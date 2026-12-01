@@ -226,6 +226,94 @@ class DownloadIntegrationTests(unittest.TestCase):
         self.assertFalse(any(path in ('/episode/82','/episode/83','/episode/92') for _,path in self.adapter.transport.calls))
         self.assertEqual(verify(self.library, decode_images=True), [])
 
+    def exercise_purchase_history_retry(self, list_only, *, unavailable=False):
+        from unittest.mock import Mock
+        self.adapter.purchase_history_page = None
+        self.adapter.transport.revoked.add('91')
+        download_control.start(self.session, self.library, list_only=list_only)
+        stop = lambda state: state.get('episode_list_ready')
+        original = self.drive(stop=stop)
+        self.assertTrue(original['can_retry_history'])
+        saved = {p: p.read_bytes() for p in library_archives(self.library)}
+        self.assertTrue(list_only or saved)
+        self.adapter.transport.calls.clear()
+        self.adapter.transport.revoked.clear()
+        if unavailable:
+            self.unreadable(('91',))
+            stop, _ = self.moving_clock()
+        self.adapter.inspect_library = Mock(side_effect=AssertionError('Unrelated account list requested'))
+        self.adapter.catalog_document = Mock(side_effect=AssertionError('Catalog requested by history retry'))
+        self.adapter.purchase_history_page = Mock(return_value=dict(
+            authenticated=True, scope_verified=True, page_identity='index:0', record_ids=['purchase'],
+            links=['https://tapas.io/series/novel'], next_cursor=None, boundary_verified=True))
+        self.adapter.purchase_series_identity = Mock(return_value={'source_series_id': '43', 'title': 'Novel'})
+        download_control.retry_purchase_history(self.session, self.library)
+        download_control.retry_purchase_history(self.session, self.library)
+        download_control.request_stop(self.session, self.library)
+        download_control.start(self.session, self.library)
+        self.executed.clear()
+        result = self.drive(stop=stop)
+        self.assertEqual(result['purchase_history']['status'], 'checked', self.last_response)
+        self.assertEqual(result['lists'], original['lists'] | {'since_start': result['lists']['since_start']})
+        self.assertFalse(result.get('can_retry_history'))
+        self.adapter.purchase_history_page.assert_called_once_with(None)
+        self.adapter.purchase_series_identity.assert_called_once()
+        self.assertFalse(any(path.startswith('/series/42') for _, path in self.adapter.transport.calls))
+        self.assertFalse(any(path in ('/episode/81','/episode/82') for _, path in self.adapter.transport.calls))
+        self.assertTrue(all(p.read_bytes() == original_bytes for p, original_bytes in saved.items()))
+        if list_only:
+            self.assertTrue(result['episode_list_ready'])
+            self.assertEqual(library_archives(self.library), [])
+            self.assertNotIn('archive_discovered', self.executed)
+        elif unavailable:
+            self.assertEqual((result['status'], result['code']), ('held', 'archive_incomplete'))
+            self.assertEqual(result['audit']['missing_recorded_accessible_episode_count'], 1)
+        else:
+            self.assertEqual(result['status'], 'finished')
+            self.assertEqual(result['audit']['recorded_archived_episode_count'], len(saved) + 1)
+            self.assertTrue(any(p.suffix == '.epub' for p in library_archives(self.library)))
+            self.assertEqual(verify(self.library, decode_images=True), [])
+
+    def test_purchase_history_retry_saves_only_the_new_match(self):
+        self.exercise_purchase_history_retry(False)
+
+    def test_purchase_retry_reports_a_new_episode_that_exhausted_its_file_attempts(self):
+        self.exercise_purchase_history_retry(False, unavailable=True)
+
+    def test_purchase_history_retry_preserves_list_only_across_pause(self):
+        self.exercise_purchase_history_retry(True)
+
+    def test_sitemap_matches_save_identity_reads_with_the_same_episode_access_and_files(self):
+        from time import perf_counter
+        from unittest.mock import patch
+        from comic_archive import jobs, tapas_catalog
+        results = []
+        for matched in (False, True):
+            adapter = OfflineAdapter()
+            library = self.project / str(matched) / 'Library'
+            start = perf_counter()
+            with Inventory(library) as inventory:
+                for key, slug in [('42', 'comic'), ('43', 'novel')]:
+                    inventory.observe(key, slug, [], 'subscribed')
+                    if matched:
+                        tapas_catalog.remember_list_link(inventory.db, 'round', tapas_catalog.HOME + 'series/' + slug, key)
+                with patch.object(adapter, 'sitemap_identity', wraps=adapter.sitemap_identity) as identities:
+                    self.assertTrue(tapas_catalog.reconcile(adapter, inventory, 'round', lambda: None, steps=20)['complete'])
+            jobs.sync(adapter, library, refresh_lists=False)
+            with Inventory(library, read_only=True) as inventory:
+                episodes = [tuple(row) for row in inventory.db.execute('SELECT series_id,id,access_state,status FROM episodes ORDER BY id')]
+            calls = adapter.transport.calls
+            results.append(dict(matched=matched, seconds=round(perf_counter()-start, 3), identities=identities.call_count,
+                                episode_lists=sum(path.endswith('/episodes') for _, path in calls),
+                                assets=self.images(calls), episodes=episodes))
+        baseline, matched = results
+        self.assertEqual((baseline['identities'], matched['identities']), (2, 0))
+        for key in ('episode_lists', 'assets', 'episodes'):
+            self.assertEqual(baseline[key], matched[key], key)
+        self.assertGreater(matched['assets'], 0)
+        if folder := os.environ.get('CI_ARTIFACTS_DIR'):
+            (Path(folder) / 'catalog-comparison.json').write_text(json.dumps(results))
+
     def test_list_link_without_an_id_is_resolved_before_checking_the_public_catalog(self):
         events = []
         def listed(category):

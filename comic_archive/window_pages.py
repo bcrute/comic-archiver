@@ -442,9 +442,19 @@ class SiteCard:
         box.addLayout(self.fields)
         self.cells, self.hints, self.rules = [], [], []
         self._fields(dashboard_model.card_summary()['rows'])
+        self.details = w.QToolButton()
+        self.details.setAutoRaise(True)
+        self.details.setText(say('dashboard.details'))
+        self.details.setFocusPolicy(kit.q.QtCore.Qt.FocusPolicy.StrongFocus)
+        self.detail_dialog = None
+        self.details.clicked.connect(self._show_details)
+        self.details.hide()
         self.message = kit.single_line('')
         reserved(self.message)
-        box.addWidget(self.message)
+        feedback = kit.row(self.message, self.details, stretch=False)
+        feedback.layout().setStretchFactor(self.message, 1)
+        self.details.setFixedHeight(self.message.sizeHint().height())
+        box.addWidget(feedback)
         self.selection = kit.button(say('window.download_all_types'), kind='downloadChoice')
         self.selection.setAccessibleName(say('window.download_choices_for', name=name))
         menu = w.QMenu(self.selection)
@@ -646,6 +656,26 @@ class SiteCard:
             layout.setStretchFactor(value, 0 if tip else 1)
             layout.setStretch(layout.count() - 1, 1 if tip else 0)
 
+    def _show_details(self):
+        if self.detail_dialog is None:
+            kit = self.kit
+            self.detail_dialog = kit.w.QDialog(self.widget)
+            self.detail_dialog.setWindowTitle(self.name)
+            layout = kit.w.QVBoxLayout(self.detail_dialog)
+            self.detail_text = kit.label()
+            scroll = kit.w.QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(self.detail_text)
+            self.detail_dialog.resize(400, 270)
+            layout.addWidget(scroll)
+            self.retry_history = kit.button(say('dashboard.retry_purchase_history'),
+                                           lambda: self.pages.retry_purchase_history(self.key))
+            layout.addWidget(self.retry_history)
+            layout.addWidget(kit.button(say('dashboard.done'), self.detail_dialog.accept))
+        self.detail_text.setText(self.details_text)
+        self.retry_history.setVisible(self.can_retry_history)
+        self.detail_dialog.open()
+
     def show(self, s, v):
         from .window_art import icon
         from .window_style import card_colours
@@ -658,6 +688,15 @@ class SiteCard:
         self.selection.setToolTip(tip)
         set_enabled(self.selection, s is not None and not s.busy)
         """v is the site's view, or None for a site not opened yet: then its fields are empty and its button signs in."""
+        details = (v or {}).get('status_details', '')
+        self.details_text = details
+        self.can_retry_history = bool(v and v.get('can_retry_history'))
+        set_visible(self.details, bool(details))
+        if self.detail_dialog:
+            self.detail_text.setText(details)
+            self.retry_history.setVisible(self.can_retry_history)
+            if not details:
+                self.detail_dialog.hide()
         if v is None:
             self._appearance('neutral')
             self.pill.setText(say('dashboard.not_signed_in'))
@@ -1802,6 +1841,13 @@ class Pages:
                     site=s.site(), folders='\n'.join(kept)), True)
             self.poll_soon(key)
         self.account_act(actions.sign_out, signed_out, key=key)
+
+    def retry_purchase_history(self, key):
+        state = self.of(key)
+        if not dashboard_model.view(state, self.now()).get('can_retry_history'):
+            return
+        self.account_act(self.actions_for(key).retry_purchase_history,
+                         lambda value: state.received_account(value, self.now()), key=key)
 
     def go(self, key=None):
         key = key or self.chosen

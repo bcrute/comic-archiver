@@ -368,6 +368,26 @@ class Controller(unittest.TestCase):
     def test_webtoon_phone_list_mode_finishes_without_downloading_until_file_mode_and_start(self):
         self.check_android_list_mode('webtoon', ['subscribed', 'unlocked'])
 
+    def test_catalog_cap_is_informational_but_a_failed_page_remains_actionable(self):
+        from comic_archive import tapas_catalog
+        self.go()
+        self.change("UPDATE state SET status='finished',stage='finished'")
+        self.change("UPDATE lists SET read_at=?,complete=1", dc._stamp())
+        self.change("UPDATE lists SET complete=0 WHERE category='public_catalog'")
+        with Inventory(self.library) as inventory:
+            tapas_catalog.prepare(inventory.db, self.state()['round_started_at'])
+            with inventory.db:
+                inventory.db.execute("INSERT INTO catalog_issues VALUES ('COMMUNITY_COMIC','directory_cap')")
+        result = account_ui.status(self.workspace)
+        self.assertNotIn('partial', result['lists'])
+        self.assertEqual(result['catalog_issues'][0]['reason'], 'directory_cap')
+        with Inventory(self.library) as inventory:
+            with inventory.db:
+                inventory.db.execute("INSERT INTO catalog_issues VALUES ('NOVEL','unreadable')")
+        result = account_ui.status(self.workspace)
+        self.assertEqual(result['lists']['partial'], ['public_catalog'])
+        self.assertEqual({issue['reason'] for issue in result['catalog_issues']}, {'directory_cap','unreadable'})
+
     def test_catalog_enrollment_waits_for_a_fresh_start_and_resumes_batches(self):
         self.go()
         self.change("DELETE FROM lists WHERE category='public_catalog'")  # Earlier version's active round.
@@ -1361,6 +1381,7 @@ class ControllerTests(Controller):
                                              retry_after_seconds=7200))
         self.tick()
         shown = self.status()
+        self.assertTrue(shown['source_rate_limited'])
         self.assertEqual((shown['status'], shown['code'], shown['go_after_seconds']), ('held', 'source_refused', 7200))
         # Go cannot cut the site's wait short; it starts when the wait ends.
         self.go()

@@ -183,9 +183,10 @@ class LocalWorkspaceRegistry:
     def status(self,owner,workspace_id):
         workspace=self.resolve(owner,workspace_id)
         data=library_status(workspace.library,workspace.session)
-        result={k:data[k] for k in ('inventory_complete','last_completed_scan','series_count','episode_count','episodes_by_status','episode_types','unsupported_by_reason','unsaved_by_code',
+        result={k:data[k] for k in ('inventory_complete','last_completed_scan','series_count','episode_count','episodes_by_status','selected_episodes_by_status','episode_types','unsupported_by_reason','unsaved_by_code',
                                    'scan_remaining_series_count','series_without_scan_checkpoint_count',
                                    'series_without_episode_observations_count','series_scan_gap_count','series_scan_gaps','scan_cycle_started','scan_freshness','progress','worker','source_recovery','queue_priority','estimate')}
+        result['unsupported_titles'] = data.get('unsupported_titles', [])
         result['workspace_id']=workspace.id
         state=workspace.session/'state.json'
         if state.is_symlink():
@@ -264,7 +265,7 @@ class LocalWorkspaceRegistry:
         from .account_ui import status
         return status(self.resolve(owner, workspace_id), since=self.working_since)
 
-    def start_account(self, owner, workspace_id, *, list_only=False):
+    def start_account(self, owner, workspace_id, *, list_only=False, retry_history=False):
         from .errors import LibraryBusy
         from .account_ui import start
         workspace = self.resolve(owner, workspace_id)
@@ -280,7 +281,9 @@ class LocalWorkspaceRegistry:
                 raise ArchiveError('Connect Tapas and start the downloader before downloading.')
             self._prepare_desktop_download(owner, workspace_id)
             self.working_since = int(time.time())
-            if list_only:
+            if retry_history:
+                start(workspace, retry_history=True)
+            elif list_only:
                 start(workspace, list_only=True)
             else:
                 start(workspace)

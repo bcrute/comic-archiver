@@ -14,7 +14,7 @@ interface DownloadHost {
     fun start()
 
     /** The only transition into downloads running. */
-    fun go(onResult: (String?) -> Unit = {})
+    fun go(retryHistory: Boolean = false, onResult: (String?) -> Unit = {})
 
     fun pause()
 

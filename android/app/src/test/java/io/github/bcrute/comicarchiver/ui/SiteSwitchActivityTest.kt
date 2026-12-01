@@ -338,7 +338,7 @@ class SiteSwitchActivityTest {
         select("Go")
         await { app.controller.state.value.signIn == SignInState.Failed("login_required") }
         compose.onNode(hasTestTag("card-action-tapas") and hasText("Sign in")).performScrollTo().assertIsDisplayed()
-        compose.onNode(hasTestTag("card-message-tapas") and hasText("Tapas signed you out")).assertIsDisplayed()
+        compose.onNode(hasTestTag("card-message-tapas") and hasText("Sign in to continue")).assertIsDisplayed()
         select("Library")
         compose.onNodeWithText("Tapas book").assertIsDisplayed()
         assertEquals(1, app.wire.count("go"))

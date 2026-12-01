@@ -424,6 +424,8 @@ def _account_ui_op(name):
                         if cloud is not None and cloud.busy:
                             raise ArchiveError("Finish the cloud activity before pressing Start.")
                         options = {'browser_factory': _browser['factory']} if _browser['factory'] is not None else {}
+                        if args.get('retry_history') is True:
+                            options['retry_history'] = True
                         android_download.start(workspace, **options)
                 return {}
             if name == "status":

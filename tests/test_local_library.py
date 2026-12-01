@@ -57,6 +57,22 @@ class LocalLibraryTests(unittest.TestCase):
         self.assertEqual(rows[-1]['label'], 'Unknown type')
         self.assertFalse(list(self.workspace.session.glob('worker/requests/*')))
 
+    def test_selected_format_issues_follow_the_episode_choice_after_reopening(self):
+        from comic_archive import comic_selection, dashboard_model
+        with Inventory(self.workspace.library) as inventory:
+            inventory.observe('42', 'Series', [dict(id='81', title='Example', order=1, access_state=sites.DEFAULT.free)],
+                              'subscribed')
+            inventory.mark('81', 'unsupported', 'content_unsupported')
+        for selected in (False, True):
+            with Inventory(self.workspace.library) as inventory:
+                comic_selection.change_episode(inventory.db, selected, '42', '81')
+            status = self.actions.poll(network=False, cloud=False)['status']
+            self.assertEqual(status['episodes_by_status']['unsupported'], 1)
+            self.assertEqual(dashboard_model.not_downloaded(status, 'Tapas'),
+                             [{'reason': 'Unsupported format', 'count': '1'}] if selected else [])
+            self.assertEqual(status['unsupported_titles'], ['Series · Example'] if selected else [])
+        self.assertFalse(list(self.workspace.session.glob('worker/requests/*')))
+
     def test_episode_inventory_obeys_workspace_scope_and_never_initializes_a_database(self):
         # Simulate an existing provider folder whose index is not present.
         (self.workspace.library / '.archive-state' / 'inventory.sqlite3').unlink()

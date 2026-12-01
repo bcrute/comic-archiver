@@ -17,7 +17,8 @@ from comic_archive.worker import controller_ticks, execute, private_json
 from test_archive import png
 
 KEYS = {'supported', 'configured', 'coverage_verified', 'speed', 'download_types', 'download_extras', 'status', 'phase', 'code', 'lists',
-        'elapsed_seconds', 'progress_age_seconds', 'between_steps_seconds', 'retry', 'go_after_seconds', 'audit', 'purchase_history', 'transfer'}
+        'elapsed_seconds', 'progress_age_seconds', 'between_steps_seconds', 'retry', 'go_after_seconds', 'audit', 'purchase_history', 'transfer',
+        'catalog_issues', 'history_retry_active', 'can_retry_history', 'finished_scope_changed', 'source_rate_limited'}
 STATUSES = {'running', 'held', 'stopped', 'finished'}
 PHASES = ['existing_backlog', 'lists', 'series', 'archive', 'verify', 'finished']
 RETRY_REASONS = {'connection', 'source', 'images', 'idle'}

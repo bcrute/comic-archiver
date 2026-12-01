@@ -663,7 +663,7 @@ class RenderedScreensTest {
         show()
         preferences()
         // Before the site's card is read, nothing is claimed.
-        compose.onNodeWithText("Download issues").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Issues with selected episodes").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Not checked").assertIsDisplayed()
         compose.onNodeWithText("Tapas episodes").assertDoesNotExist()
         val card = SiteCard("tapas", "Tapas", "Ready to save", "Ready", "neutral", "", emptyList(),

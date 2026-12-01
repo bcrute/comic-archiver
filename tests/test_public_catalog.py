@@ -80,6 +80,10 @@ class PublicCatalog(unittest.TestCase):
             self.assertFalse(result['complete'])
             self.assertEqual(result['observed_series_count'], 26)
             adapter.sitemap_identity.assert_called_once_with('novel')
+            reasons = catalog.coverage(inv.db, 'first')
+            self.assertIn(dict(source='MATURE_COMIC', reason='list_changed'), reasons)
+            self.assertIn(dict(source=catalog.HOME + 'sitemap-comic.xml', reason='sitemap_incomplete'), reasons)
+            self.assertEqual(catalog.coverage(inv.db, 'other'), [])
 
     def test_capped_section_reads_the_genre_filters_tapas_supplies(self):
         def read(url, limit):

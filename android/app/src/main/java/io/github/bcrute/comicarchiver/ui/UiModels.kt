@@ -78,6 +78,8 @@ data class SiteCardUi(
     val speedEnabled: Boolean,
     val speeds: List<SpeedOption>,
     val listOnly: Boolean = false, val hasEpisodes: Boolean = false, val hasList: Boolean = false,
+    val details: String = "",
+    val canRetryHistory: Boolean = false,
 )
 
 /** What the sign-in screen renders, derived from `AppState` by [toSignInScreenUi]. */

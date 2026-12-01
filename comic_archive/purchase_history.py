@@ -156,7 +156,71 @@ def save(inventory, value):
     inventory.db.commit()
 
 
-def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20):
+def validate_retry(options, operation):
+    token = options.get('history_retry')
+    if token is None:
+        return
+    if (not isinstance(token, str) or not re.fullmatch(r'[a-f0-9]{24}', token)
+            or operation == 'sync' and (options.get('refresh_lists') is not False
+                                        or options.get('scan_only') is not True or not options.get('history_round'))):
+        raise ArchiveError('Invalid purchase-history retry.')
+
+
+def retry_series(inventory, *, list_only):
+    """Only matches resolved by this recovery, including known series with a new unlock."""
+    from .comic_selection import clause
+    selection = clause(inventory.db, 's') if not list_only else '1'
+    if selection != '1':
+        selection = ('(' + selection + ' OR EXISTS (SELECT 1 FROM episodes e WHERE e.series_id=s.id AND '
+                     + clause(inventory.db) + '))')
+    return [dict(row) for row in inventory.db.execute(
+        'SELECT s.id,s.title FROM history_retry_series r JOIN series s ON s.id=r.id '
+        'WHERE r.checked=0 AND ' + selection + ' ORDER BY s.id')]
+
+
+def retry_episodes(inventory, token, candidates):
+    active = inventory.db.execute("SELECT value FROM settings WHERE key='history_retry_id'").fetchone()
+    if not active or active[0] != token:
+        return []
+    ids = {row[0] for row in inventory.db.execute(
+        'SELECT e.id FROM episodes e JOIN history_retry_series r ON r.id=e.series_id '
+        "WHERE e.id NOT IN (SELECT id FROM history_retry_existing) AND e.status IN ('queued','failed')")}
+    return [row for row in candidates if row['id'] in ids and not row.get('extras_only')]
+
+
+def prepare_retry(inventory, token, round_id, value, binding):
+    db = inventory.db
+    active = db.execute("SELECT value FROM settings WHERE key='history_retry_id'").fetchone()
+    if active and active[0] == token:
+        return value
+    # Preserve a verified cursor while retrying its page. Earlier skipped rows or an
+    # unverified boundary require a new pass of history, reusing resolved links.
+    with db:
+        db.execute('CREATE TABLE IF NOT EXISTS history_retry_series (id TEXT PRIMARY KEY, checked INTEGER DEFAULT 0)')
+        db.execute('CREATE TABLE IF NOT EXISTS history_retry_existing (id TEXT PRIMARY KEY)')
+        db.execute('DELETE FROM history_retry_series')
+        db.execute('DELETE FROM history_retry_existing')
+        db.execute("INSERT INTO history_retry_existing SELECT id FROM episodes WHERE status IN ('queued','failed','archived')")
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('history_retry_id',?)", (token,))
+        db.execute('UPDATE purchase_history_links SET resolved=0 WHERE binding=? AND resolved<0', (binding,))
+        same_round = value.get('round') == round_id
+        if same_round and value.get('code') == 'history_association_unresolved' and not value.get('unresolved_rows'):
+            value.update(status='pending', terminal_status='checked', code=None)
+        elif (same_round and value.get('cursor') and not value.get('history_gap_seen')
+              and not value.get('repeated_rows_seen') and not value.get('unresolved_rows')
+              and value.get('code') in (None, 'history_rows_unverified', 'history_view_unverified', 'history_page_repeated')):
+            value.update(status='pending', code=None, page_retry_exhausted=False)
+        else:
+            db.execute('DELETE FROM purchase_history_pages')
+            count = db.execute('SELECT COUNT(*) FROM purchase_history_links WHERE binding=?', (binding,)).fetchone()[0]
+            value = dict(version=1, round=round_id, binding=binding, status='pending', cursor=None,
+                         pages=0, discovered=count, unresolved=0)
+        save(inventory, value)
+    return value
+
+
+
+def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=None):
     """Commit each page before resolving its links; a fresh worker can resume it.
 
     A blocked cursor ends this round's history attempt, not the normal downloads.
@@ -178,6 +242,8 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20):
     value = state(inventory)
     if value and value.get('binding') != binding[0]:
         raise AuthenticationError('Purchase-history progress belongs to another account.')
+    if retry:
+        value = prepare_retry(inventory, retry, round_id, value, binding[0])
     if value.get('round') != round_id:
         previous_failure = _diagnostic_fields(value.get('last_failure'))
         inventory.db.execute('DELETE FROM purchase_history_pages')
@@ -222,6 +288,8 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20):
                 inventory.observe(key, title, [], 'transaction_history')
                 # A newly associated purchase can arrive after this series was
                 # checked. Reconcile it once; previously resolved links skip it.
+                if retry:
+                    inventory.db.execute('INSERT INTO history_retry_series(id) VALUES (?) ON CONFLICT(id) DO UPDATE SET checked=0', (key,))
                 inventory.db.execute('DELETE FROM series_scans WHERE series_id=?', (key,))
                 inventory.db.execute('UPDATE purchase_history_links SET resolved=1 WHERE binding=? AND url=?',
                                      (binding[0], row[0]))

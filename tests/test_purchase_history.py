@@ -57,6 +57,24 @@ class PurchaseHistoryTests(unittest.TestCase):
             self.assertIn('transaction_history', inventory.db.execute('SELECT provenance FROM series WHERE id=?', ('2',)).fetchone()[0])
             self.assertTrue(download_control.progressed({'refresh': {'purchase_history': second}}))
 
+    def test_explicit_retry_resumes_verified_cursor_and_reopens_only_unresolved_work(self):
+        self.adapter.purchase_history_page.side_effect = [
+            self.page([self.first], ['a'], cursor=self.cursor), None, None,
+            self.page([self.older], ['b'], index=1, boundary=True)]
+        with self.store() as inventory:
+            for _ in range(3):
+                purchase_history.reconcile(self.adapter, inventory, 'round', lambda: None, pages=1)
+            self.assertFalse(purchase_history.pending(inventory))
+        with self.store() as inventory:
+            result = purchase_history.reconcile(self.adapter, inventory, 'round', lambda: None,
+                                                retry='a' * 24)
+            self.assertEqual(result['status'], 'checked')
+            self.assertEqual(purchase_history.retry_series(inventory, list_only=False), [{'id':'2','title':'Older'}])
+            self.assertEqual(self.adapter.purchase_history_page.call_args.args, (self.cursor,))
+        with self.store() as inventory:
+            purchase_history.reconcile(self.adapter, inventory, 'round', lambda: None, retry='a' * 24)
+            self.assertEqual(self.adapter.purchase_history_page.call_count, 4)
+
     def test_crash_after_page_commit_resumes_inbox_without_refetch(self):
         self.adapter.purchase_history_page.return_value = self.page([self.older], ['a'], boundary=True)
         self.adapter.purchase_series_identity.side_effect = RunLimit('synthetic interruption')
