@@ -873,6 +873,8 @@ def view(s, now):
             notes.append(say('dashboard.episodes_may_be_missing'))
         if len(sources) > 1:
             notes.insert(0, say('dashboard.incomplete_sources', sources=', '.join(sources)))
+        elif sources and not v.get('history_gap'):
+            notes.insert(0, say('dashboard.source_incomplete', source=sources[0]))
     if finished and site == 'Tapas' and not isinstance(purchase, dict):
         notes.append(say('dashboard.purchase_history_not_checked'))
     if site == 'Tapas' and isinstance(purchase, dict):

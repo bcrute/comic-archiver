@@ -271,11 +271,9 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
         workers_used = 0
 
         def pending():
-            rows = inventory.pending(free_only)
             if history_retry:
-                from .purchase_history import retry_episodes
-                return retry_episodes(inventory, history_retry, rows)
-            return rows
+                return inventory.pending(free_only, history_retry=history_retry)
+            return inventory.pending(free_only)
 
         def enrich_metadata(series_key,store):
             budget.check()

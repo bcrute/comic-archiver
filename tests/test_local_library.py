@@ -77,7 +77,7 @@ class LocalLibraryTests(unittest.TestCase):
         from comic_archive.inventory import Inventory
         with Inventory(self.workspace.library) as inventory:
             inventory.observe('42', 'Sample', [
-                dict(id=str(200 + i), title=f'Chapter {i}', order=i, access_state='tapas_free')
+                dict(id=str(200 + i), title=f'Chapter {i}', order=i + 1, access_state='tapas_free')
                 for i in range(35)], 'subscribed')
             with inventory.db:
                 inventory.db.execute("UPDATE episodes SET status='unsupported',error_code='content_unsupported' WHERE series_id='42'")

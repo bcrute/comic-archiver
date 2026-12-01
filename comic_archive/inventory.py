@@ -819,8 +819,15 @@ class Inventory:
             # Every series is read again, so a retry of only some of them has nothing left of its own.
             self.db.execute("DELETE FROM settings WHERE key='completion_retry'")
 
-    def pending(self, free_only=False):
+    def pending(self, free_only=False, *, history_retry=None):
         from .download_selection import clause
+        scope = ''
+        if history_retry is not None:
+            row = self.db.execute("SELECT value FROM settings WHERE key='history_retry_id'").fetchone()
+            if not row or row[0] != history_retry:
+                return []
+            scope = (" AND series_id IN (SELECT id FROM history_retry_series)"
+                     " AND id NOT IN (SELECT id FROM history_retry_existing)")
         if free_only:
             # Access observations are appended only on discovery/change.
             # Refreshing an unchanged free episode cannot renew its priority.
@@ -832,7 +839,7 @@ class Inventory:
                     FROM observations WHERE access_state IN '''+sites.sql_list(sites.FREE)+''' AND observation_epoch(observed_at)<=?
                     GROUP BY episode_id
                 ) recent ON recent.episode_id=e.id
-                WHERE e.status IN ('queued','failed') AND e.access_state IN '''+sites.sql_list(sites.FREE)+''' AND '''+clause(self.db)+'''
+                WHERE e.status IN ('queued','failed') AND e.access_state IN '''+sites.sql_list(sites.FREE)+''' AND '''+clause(self.db)+scope+'''
                 ORDER BY CASE WHEN e.error_code='asset_read_unavailable' THEN 1 ELSE 0 END,
                          recent_free_candidate DESC,
                          CASE WHEN recent.last_free >= ? - 86400 THEN recent.last_free END DESC,
@@ -840,7 +847,7 @@ class Inventory:
             ''',(now,now,now))]
         else:
             query = "SELECT * FROM episodes WHERE status IN ('queued','failed')"
-            query += ' AND ' + clause(self.db, 'episodes')
+            query += ' AND ' + clause(self.db, 'episodes') + scope
         # Bulk preservation saves existing unlocks first. The independent
         # free-only daily policy above still prioritizes recent free changes.
             query += " ORDER BY CASE WHEN error_code='asset_read_unavailable' THEN 1 ELSE 0 END, CASE WHEN access_state IN "+sites.sql_list(sites.UNLOCKED)+" THEN 0 ELSE 1 END, series_id, episode_order, id"
@@ -850,7 +857,7 @@ class Inventory:
             expirations=dict(self.db.execute('SELECT episode_id,expires_at FROM episode_expirations'))
             if free_only:
                 from .expiry import daily_candidate
-                rows += [dict(row) for row in self.db.execute("SELECT * FROM episodes WHERE status IN ('queued','failed') AND access_state IN "+sites.sql_list(sites.UNLOCKED | sites.LIMITED)+' AND '+clause(self.db, 'episodes'))
+                rows += [dict(row) for row in self.db.execute("SELECT * FROM episodes WHERE status IN ('queued','failed') AND access_state IN "+sites.sql_list(sites.UNLOCKED | sites.LIMITED)+' AND '+clause(self.db, 'episodes')+scope)
                          if daily_candidate(row['access_state'],expirations.get(row['id']))]
         from .expiry import now as expiry_now
         current=expiry_now();priority=self.queue_priority()
@@ -878,7 +885,8 @@ class Inventory:
             return failing(row) or row['series_id'] in troubled and not rank(row)[1]
         from .extras_backfill import pending as pending_extras
         # A later extras choice must not wait for an entire unfinished comic backlog.
-        return pending_extras(self, free_only) + sorted(
+        extras = [] if history_retry is not None else pending_extras(self, free_only)
+        return extras + sorted(
             rows, key=lambda row: (back(row), row['attempts'] if failing(row) else 0, rank(row)))
 
     def failing_series(self):

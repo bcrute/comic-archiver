@@ -252,7 +252,15 @@ class DownloadIntegrationTests(unittest.TestCase):
         download_control.request_stop(self.session, self.library)
         download_control.start(self.session, self.library)
         self.executed.clear()
+        before_reopen = None
+        if not list_only and not unavailable:
+            self.drive(crash_after_archive_receipt=True)
+            before_reopen = list(self.adapter.transport.calls)
+            download_control.retry_purchase_history(self.session, self.library)
         result = self.drive(stop=stop)
+        if before_reopen is not None:
+            self.assertEqual(self.adapter.transport.calls, before_reopen)
+
         self.assertEqual(result['purchase_history']['status'], 'checked', self.last_response)
         self.assertEqual(result['lists'], original['lists'] | {'since_start': result['lists']['since_start']})
         self.assertFalse(result.get('can_retry_history'))
@@ -282,6 +290,19 @@ class DownloadIntegrationTests(unittest.TestCase):
 
     def test_purchase_history_retry_preserves_list_only_across_pause(self):
         self.exercise_purchase_history_retry(True)
+
+    def test_failed_scoped_retry_keeps_its_warning_and_other_source_receipts(self):
+        self.adapter.purchase_history_page = None
+        self.start()
+        original = self.drive()
+        self.assertTrue(original['can_retry_history'])
+        self.adapter.transport.calls.clear()
+        download_control.retry_purchase_history(self.session, self.library)
+        retried = self.drive()
+        self.assertEqual(retried['purchase_history']['code'], 'history_reader_unavailable')
+        self.assertTrue(retried['can_retry_history'])
+        self.assertEqual(retried['lists'], original['lists'] | {'since_start': retried['lists']['since_start']})
+        self.assertEqual(self.adapter.transport.calls, [])
 
     def test_sitemap_matches_save_identity_reads_with_the_same_episode_access_and_files(self):
         from time import perf_counter

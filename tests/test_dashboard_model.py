@@ -720,7 +720,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(fields(complete)['Note'], ('—', False))
         partial = view(account={'status': 'finished', 'purchase_history': {
             'status': 'partial', 'code': 'history_continuation_unverified'}})
-        self.assertEqual(fields(partial)['Note'][0], 'Purchase-history paging could not be verified')
+        self.assertEqual(fields(partial)['Note'][0], 'Tapas did not confirm the next purchase page.')
         pending = view(account={'status': 'running', 'purchase_history': {'status': 'pending'}})
         self.assertEqual(fields(pending)['Note'][0], 'Checking purchase history')
 

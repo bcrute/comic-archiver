@@ -178,16 +178,6 @@ def retry_series(inventory, *, list_only):
         'WHERE r.checked=0 AND ' + selection + ' ORDER BY s.id')]
 
 
-def retry_episodes(inventory, token, candidates):
-    active = inventory.db.execute("SELECT value FROM settings WHERE key='history_retry_id'").fetchone()
-    if not active or active[0] != token:
-        return []
-    ids = {row[0] for row in inventory.db.execute(
-        'SELECT e.id FROM episodes e JOIN history_retry_series r ON r.id=e.series_id '
-        "WHERE e.id NOT IN (SELECT id FROM history_retry_existing) AND e.status IN ('queued','failed')")}
-    return [row for row in candidates if row['id'] in ids and not row.get('extras_only')]
-
-
 def prepare_retry(inventory, token, round_id, value, binding):
     db = inventory.db
     active = db.execute("SELECT value FROM settings WHERE key='history_retry_id'").fetchone()

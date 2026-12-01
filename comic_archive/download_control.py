@@ -582,8 +582,7 @@ def _next_history_retry(db, value, session, library):
         initialized = active is not None and active[0] == token
         checking = (not initialized or purchase_history.pending(inventory)
                     or bool(purchase_history.retry_series(inventory, list_only=list_only)))
-        episodes = (purchase_history.retry_episodes(inventory, token, inventory.pending())
-                    if initialized and not list_only else [])
+        episodes = inventory.pending(history_retry=token) if not checking and not list_only else []
     options, speed = _pace(session)
     value['episodes_waiting'] = len(episodes)
     if checking:
