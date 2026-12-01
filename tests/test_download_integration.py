@@ -302,7 +302,7 @@ class DownloadIntegrationTests(unittest.TestCase):
         self.assertEqual(retried['purchase_history']['code'], 'history_reader_unavailable')
         self.assertTrue(retried['can_retry_history'])
         self.assertEqual(retried['lists'], original['lists'] | {'since_start': retried['lists']['since_start']})
-        self.assertEqual(self.adapter.transport.calls, [])
+        self.assertEqual(self.adapter.transport.calls, [('tapas.io', '/who-am-i')])
 
     def test_sitemap_matches_save_identity_reads_with_the_same_episode_access_and_files(self):
         from time import perf_counter

@@ -664,11 +664,13 @@ class SiteCard:
             self.detail_dialog.setWindowTitle(self.name)
             layout = kit.w.QVBoxLayout(self.detail_dialog)
             self.detail_text = kit.label()
-            scroll = kit.w.QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setWidget(self.detail_text)
+            flags = kit.q.QtCore.Qt.AlignmentFlag
+            self.detail_text.setAlignment(flags.AlignTop | flags.AlignLeft)
+            self.detail_scroll = kit.w.QScrollArea()
+            self.detail_scroll.setWidgetResizable(True)
+            self.detail_scroll.setWidget(self.detail_text)
             self.detail_dialog.resize(400, 270)
-            layout.addWidget(scroll)
+            layout.addWidget(self.detail_scroll)
             self.title_page_error = kit.label(say('action.the_episode_list_could_not_be'))
             layout.addWidget(self.title_page_error)
             self.more_titles = kit.button(say('library.more_episodes'), self._more_titles)
@@ -685,6 +687,7 @@ class SiteCard:
         self.detail_generation += 1
         self.detail_offset = self.first_title_offset
         self.detail_text.setText(self.details_text)
+        self.detail_scroll.verticalScrollBar().setValue(0)
         self.more_titles.setEnabled(True)
         self.title_page_error.hide()
         self.more_titles.setVisible(self.detail_offset is not None)

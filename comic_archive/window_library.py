@@ -184,6 +184,9 @@ class EpisodeLibrary:
         def done(value, error):
             self.notice.setText(say('library.could_not_apply_every_choice_review') if error
                                 else say('library.comic_choices_saved_existing_files_are'))
+            for site in self.pages.open_keys():
+                if provider is None or provider == site:
+                    self.pages.poll_soon(site)
             if reload_tree:
                 self.reset(load_header=False)
             self.refresh_checks(lambda: self.set_busy(False))

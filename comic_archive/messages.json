@@ -301,7 +301,7 @@
  "dashboard.purchase_history_check_incomplete": "Purchase-history check incomplete",
  "dashboard.purchase_history_checking_is_unavailable_in": "This version cannot check Tapas purchase history.",
  "dashboard.purchase_history_entries_need_another_check": "Purchase-history entries need another check",
- "dashboard.purchase_history_not_checked": "Purchase history not checked",
+ "dashboard.purchase_history_not_checked": "No purchase-history result was recorded.",
  "dashboard.purchase_history_paging_could_not_be": "Tapas did not confirm the next purchase page.",
  "dashboard.purchase_history_paging_repeated_a_page": "Tapas returned the same purchase page twice.",
  "dashboard.purchase_history_progress_could_not_be": "Purchase-history progress could not be read",
