@@ -245,11 +245,13 @@ def configure_logging():
     return path
 
 
-def used(root, site):
-    """True for a site that has a library or a sign-in in this library folder."""
+def used(root, site, *, private_profiles=True):
+    """Open existing site libraries and sites already signed in on this computer."""
     place = sites.folder(Path(root), site)
     try:
-        return (place / 'Library' / '.archive-state').is_dir() or (place / '.comic-session' / 'state.json').is_file() or desktop_sessions.has_profile(site)
+        return ((place / 'Library' / '.archive-state').is_dir()
+                or (place / '.comic-session' / 'state.json').is_file()
+                or (private_profiles and desktop_sessions.has_profile(site)))
     except (OSError, ValueError):
         return False
 
@@ -303,9 +305,10 @@ class Library:
         """Open the chosen site, then every other site this folder has; a failure on another site only skips it."""
         self._open(self.site)
         for site in sites.SITES:
-            if site.available and site.key not in self.runtimes and used(self.root, site):
+            if site.available and site.key not in self.runtimes:
                 try:
-                    self._open(site)
+                    if used(self.root, site, private_profiles=self.noted):
+                        self._open(site)
                 except ArchiveError as error:
                     LOG.warning('a site was not opened: %s', describe(error))
 

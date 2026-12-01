@@ -313,6 +313,14 @@ class AppRuntimeTests(unittest.TestCase):
         self.addCleanup(moved.stop, 0)
         self.assertIsNone(problem)
         self.assertEqual(load_session(moved.session), credentials('PRIVATE_SECOND'))
+        # Another old library can later occupy the second one's original path.
+        old_session.mkdir(parents=True)
+        (old_session / 'state.json').write_text(json.dumps(credentials('PRIVATE_THIRD')))
+        replacement, problem = app_runtime.move(moved, other)
+        self.addCleanup(replacement.stop, 0)
+        self.assertIsNone(problem)
+        self.assertEqual(load_session(replacement.session), credentials('PRIVATE_THIRD'))
+        self.assertEqual(load_session(moved.session), credentials('PRIVATE_SECOND'))
 
     def test_migrating_a_legacy_session_can_resume_after_writing_the_private_copy(self):
         from comic_archive import desktop_sessions

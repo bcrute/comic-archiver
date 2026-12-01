@@ -104,7 +104,11 @@ def open_session(directory, site, workspace_id):
     if profile is None:
         # An existing library can belong to a different account. Keep its previous
         # login in a separate slot. A new library follows the site's current profile.
-        profile = (site.key, identity) if legacy.is_file() else (_profile(current) or (site.key, 'default'))
+        if legacy.is_file():
+            # A different library may now occupy the same folder name.
+            profile = site.key, hashlib.sha256(workspace_id.encode('ascii')).hexdigest()
+        else:
+            profile = _profile(current) or (site.key, 'default')
     if profile[0] != site.key:
         raise ArchiveError('The private sign-in location belongs to another site.')
     target = _plain(_folder(provider / profile[1]) / 'state.json')
