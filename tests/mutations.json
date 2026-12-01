@@ -9562,7 +9562,7 @@
  {
   "id": "phone-restore-held-connection-forgets-the-saved-sign-in",
   "source": "android/app/src/main/python/app_bridge.py",
-  "old": "\"reason\": \"network_held\", \"saved\": True}",
+  "old": "\"reason\": \"network_held\", \"saved\": saved_key is not None}",
   "new": "\"reason\": \"network_held\"}",
   "test_file": "test_app_bridge.py",
   "test": "test_automatic_restore_honors_metered_choice_before_any_account_request"
@@ -9570,7 +9570,7 @@
  {
   "id": "phone-restore-unreached-site-forgets-the-saved-sign-in",
   "source": "android/app/src/main/python/app_bridge.py",
-  "old": "return answer | {\"saved\": True} if answer.get(\"reason\") == \"unavailable\" else answer",
+  "old": "return answer | {\"saved\": True} if saved_key is not None and answer.get(\"reason\") == \"unavailable\" else answer",
   "new": "return answer",
   "test_file": "test_app_bridge.py",
   "test": "test_restore_that_could_not_reach_the_site_says_the_sign_in_is_still_saved"
@@ -9578,8 +9578,8 @@
  {
   "id": "phone-restore-keeps-a-sign-in-the-site-refused",
   "source": "android/app/src/main/python/app_bridge.py",
-  "old": "return answer | {\"saved\": True} if answer.get(\"reason\") == \"unavailable\" else answer",
-  "new": "return answer | {\"saved\": True} if not answer.get(\"signed_in\") else answer",
+  "old": "return answer | {\"saved\": True} if saved_key is not None and answer.get(\"reason\") == \"unavailable\" else answer",
+  "new": "return answer | {\"saved\": True} if saved_key is not None and not answer.get(\"signed_in\") else answer",
   "test_file": "test_app_bridge.py",
   "test": "test_restore_expired_saved_session_does_not_authenticate"
  },
