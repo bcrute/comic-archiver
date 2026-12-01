@@ -27,7 +27,7 @@ def unsupported_titles(inventory, offset=0):
         raise ArchiveError('Choose a supported episode-list page.')
     excluded = sorted(UNSUPPORTED_REASONS - {'content_unsupported', 'novel'})
     page_size = 16
-    query = ("SELECT s.title,e.title FROM episodes e JOIN series s ON s.id=e.series_id "
+    query = ("SELECT s.title,e.title FROM episodes e JOIN series s ON s.id=e.series_id "  # noqa: S608 -- placeholders and fixed selection predicates
              "WHERE e.status='unsupported' AND COALESCE(e.error_code,'') NOT IN ("
              + ','.join('?' for _ in excluded) + ') AND ' + clause(inventory.db)
              + ' ORDER BY s.title,s.id,e.episode_order,e.id LIMIT ? OFFSET ?')

@@ -171,14 +171,15 @@ def retry_series(inventory, *, list_only):
     from .comic_selection import clause
     selection = clause(inventory.db, 's') if not list_only else '1'
     if selection != '1':
-        selection = ('(' + selection + ' OR EXISTS (SELECT 1 FROM episodes e WHERE e.series_id=s.id AND '
+        selection = ('(' + selection + ' OR EXISTS (SELECT 1 FROM episodes e WHERE e.series_id=s.id AND '  # noqa: S608 -- fixed selection predicates
                      + clause(inventory.db) + '))')
     return [dict(row) for row in inventory.db.execute(
-        'SELECT s.id,s.title FROM history_retry_series r JOIN series s ON s.id=r.id '
+        'SELECT s.id,s.title FROM history_retry_series r JOIN series s ON s.id=r.id '  # noqa: S608 -- selection contains only application SQL
         'WHERE r.checked=0 AND ' + selection + ' ORDER BY s.id')]
 
 
 def prepare_retry(inventory, token, round_id, value, binding):
+    from .download_selection import clause
     db = inventory.db
     active = db.execute("SELECT value FROM settings WHERE key='history_retry_id'").fetchone()
     if active and active[0] == token:
@@ -190,7 +191,10 @@ def prepare_retry(inventory, token, round_id, value, binding):
         db.execute('CREATE TABLE IF NOT EXISTS history_retry_existing (id TEXT PRIMARY KEY)')
         db.execute('DELETE FROM history_retry_series')
         db.execute('DELETE FROM history_retry_existing')
-        db.execute("INSERT INTO history_retry_existing SELECT id FROM episodes WHERE status IN ('queued','failed','archived')")
+        # Previously saved files and the existing selected backlog belong to the normal round.
+        # A known episode may first qualify when this retry discovers a permanent purchase.
+        db.execute("INSERT INTO history_retry_existing SELECT e.id FROM episodes e WHERE e.status='archived' "  # noqa: S608 -- fixed selection predicate
+                   "OR (e.status IN ('queued','failed') AND " + clause(db) + ")")
         db.execute("INSERT OR REPLACE INTO settings VALUES ('history_retry_id',?)", (token,))
         db.execute('UPDATE purchase_history_links SET resolved=0 WHERE binding=? AND resolved<0', (binding,))
         same_round = value.get('round') == round_id

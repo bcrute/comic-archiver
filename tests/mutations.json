@@ -2610,8 +2610,8 @@
  {
   "id": "clock-ignores-go-after-pause",
   "source": "comic_archive/local_library.py",
-  "old": "            self.working_since = int(time.time())\n            if list_only:",
-  "new": "            if list_only:",
+  "old": "            self.working_since = int(time.time())\n            if retry_history:",
+  "new": "            if retry_history:",
   "test_file": "test_account_ui.py",
   "test": "test_the_clock_counts_the_present_stretch_of_work_not_the_time_since_the_run_first_began"
  },
@@ -6346,8 +6346,8 @@
  {
   "id": "image-upgrade-forgets-retry-budget",
   "source": "comic_archive/inventory.py",
-  "old": "                    self.db.execute(\"UPDATE episodes SET status='queued',error_code=NULL,attempts=0 \"",
-  "new": "                    self.db.execute(\"UPDATE episodes SET status='queued',error_code=NULL \"",
+  "old": "                    self.db.execute(\"UPDATE episodes SET status='queued',error_code=NULL,attempts=0 \"\n                                    \"WHERE status='failed' AND error_code='job_failed' \"",
+  "new": "                    self.db.execute(\"UPDATE episodes SET status='queued',error_code=NULL \"\n                                    \"WHERE status='failed' AND error_code='job_failed' \"",
   "test_file": "test_inventory.py",
   "test": "test_image_structure_upgrade_requeues_only_exhausted_accessible_failures_once"
  },
@@ -6818,7 +6818,7 @@
  {
   "id": "basic-card-unchecked-finished-as-done",
   "source": "comic_archive/dashboard_model.py",
-  "old": "        if incomplete_history:",
+  "old": "        if site == 'Tapas' and (not isinstance(purchase, dict) or purchase.get('status') != 'checked'):",
   "new": "        if False:",
   "test_file": "test_dashboard_model.py",
   "test": "test_simple_cards_keep_real_errors_and_incomplete_completion_visible"
@@ -6946,8 +6946,8 @@
  {
   "id": "download-types-local-status-drops-breakdown",
   "source": "comic_archive/local_library.py",
-  "old": "'episodes_by_status','episode_types','unsupported_by_reason'",
-  "new": "'episodes_by_status','unsupported_by_reason'",
+  "old": "'selected_episodes_by_status','episode_types','unsupported_by_reason'",
+  "new": "'selected_episodes_by_status','unsupported_by_reason'",
   "test_file": "test_local_library.py",
   "test": "test_real_poll_preserves_recorded_episode_types_for_the_download_cards"
  },
@@ -10730,8 +10730,8 @@
  {
   "id": "catalogue-allows-archive-before-go",
   "source": "comic_archive/download_control.py",
-  "old": "list_only = bool(value['list_only'])",
-  "new": "list_only = False",
+  "old": "    list_only = bool(value['list_only'])\n    waiting = _inventory",
+  "new": "    list_only = False\n    waiting = _inventory",
   "test_file": "test_download_control.py",
   "test": "test_get_list_never_queues_an_archive_before_explicit_go"
  },
@@ -12870,5 +12870,13 @@
   "new": "if False:",
   "test_file": "test_storage_model.py",
   "test": "test_the_key_check_is_described_as_it_goes"
+ },
+ {
+  "id": "history retry overlooks newly purchased known episodes",
+  "source": "comic_archive/purchase_history.py",
+  "old": "                   \"OR (e.status IN ('queued','failed') AND \" + clause(db) + \")\")",
+  "new": "                   \"OR e.status IN ('queued','failed')\")",
+  "test_file": "test_download_integration.py",
+  "test": "test_retry_saves_a_known_episode_that_now_qualifies_as_purchased"
  }
 ]

@@ -285,6 +285,38 @@ class DownloadIntegrationTests(unittest.TestCase):
     def test_purchase_history_retry_saves_only_the_new_match(self):
         self.exercise_purchase_history_retry(False)
 
+    def test_retry_saves_a_known_episode_that_now_qualifies_as_purchased(self):
+        from unittest.mock import Mock
+        from comic_archive import download_selection
+        with Inventory(self.library) as inventory:
+            download_selection.save(inventory.db, dict(bought=True, free=False, limited=False, unclassified=False))
+        self.adapter.purchase_history_page = None
+        self.start()
+        with self.assertRaises(download_control.LibraryBusy):
+            download_control.retry_purchase_history(self.session, self.library)
+        self.assertTrue(self.drive()['can_retry_history'])
+        with Inventory(self.library, read_only=True) as inventory:
+            row = inventory.db.execute("SELECT status,access_state FROM episodes WHERE id='91'").fetchone()
+            self.assertEqual(tuple(row), ('queued', 'tapas_free'))
+
+        self.adapter.transport.episodes['91'].update(free=False, unlocked=True)
+        self.adapter.purchase_history_page = Mock(return_value=dict(
+            authenticated=True, scope_verified=True, page_identity='index:0', record_ids=['purchase'],
+            links=['https://tapas.io/series/novel'], next_cursor=None, boundary_verified=True))
+        self.adapter.purchase_series_identity = Mock(return_value=dict(source_series_id='43', title='Novel'))
+        self.adapter.transport.calls.clear()
+        download_control.retry_purchase_history(self.session, self.library)
+        state = self.drive()
+        self.assertEqual((state['status'], state['purchase_history']['status']), ('finished', 'checked'))
+        readers = [path for _, path in self.adapter.transport.calls if path.startswith('/episode/') and not path.endswith('/info')]
+        self.assertEqual(readers, ['/episode/91'])
+        self.assertEqual(len([p for p in library_archives(self.library) if p.suffix == '.epub']), 1)
+        self.assertEqual(verify(self.library, decode_images=True), [])
+        # A delayed second click after success must leave this finished round alone.
+        download_control.retry_purchase_history(self.session, self.library)
+        self.assertEqual(download_control.status(self.session, self.library)['status'], 'finished')
+        self.adapter.purchase_history_page.assert_called_once()
+
     def test_purchase_retry_reports_a_new_episode_that_exhausted_its_file_attempts(self):
         self.exercise_purchase_history_retry(False, unavailable=True)
 

@@ -476,6 +476,42 @@ class Controller(unittest.TestCase):
 
 
 class ControllerTests(Controller):
+    def test_directory_limit_does_not_hide_a_missing_episode_in_a_finished_list(self):
+        from comic_archive import tapas_catalog
+        dc.start(self.session, self.library, list_only=True)
+        self.read_lists(OLD_TAPAS_LISTS)
+        self.assertEqual(self.published()[1]['args']['categories'], ['public_catalog'])
+        with Inventory(self.library) as inventory:
+            tapas_catalog.prepare(inventory.db, self.state()['round_started_at'])
+            with inventory.db:
+                inventory.db.execute("INSERT INTO catalog_issues VALUES ('COMMUNITY_COMIC','directory_cap')")
+        self.ok(counted(refresh={'reading_lists': [{'category': 'public_catalog', 'complete': False,
+                                                    'observed_series_count': 10_000}]}))
+        self.tick()
+        self.assertTrue(self.status()['episode_list_ready'])
+        self.assertFalse(self.status()['episode_list_partial'])
+        with Inventory(self.library) as inventory:
+            inventory.observe('42', 'Comic', [], 'subscribed')
+            inventory.record_scan_gap('42', 19, 20)
+        self.assertTrue(self.status()['episode_list_partial'])
+
+    def test_paused_history_retry_respects_the_providers_retry_after(self):
+        dc.start(self.session, self.library, list_only=True)
+        self.read_lists()
+        self.tick()
+        dc.retry_purchase_history(self.session, self.library)
+        retry = self.published()[1]['args']['history_retry']
+        self.error('source_refused', counted(status='paused', pause_reason='source_refused',
+                                             source_http_status=429, retry_after_seconds=7200))
+        self.tick()
+        dc.request_stop(self.session, self.library)
+        self.go()
+        self.tick()
+        self.assertFalse(self.requests())
+        self.assertGreater(self.status()['retry']['seconds'], 7100)
+        self.later(7200)
+        self.assertEqual(self.published()[1]['args']['history_retry'], retry)
+
     def test_speed_change_keeps_an_unpaced_list_request_running(self):
         self.go()
         task, request = self.published()

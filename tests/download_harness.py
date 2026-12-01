@@ -18,7 +18,8 @@ from test_archive import png
 
 KEYS = {'supported', 'configured', 'coverage_verified', 'speed', 'download_types', 'download_extras', 'status', 'phase', 'code', 'lists',
         'elapsed_seconds', 'progress_age_seconds', 'between_steps_seconds', 'retry', 'go_after_seconds', 'audit', 'purchase_history', 'transfer',
-        'catalog_issues', 'history_retry_active', 'can_retry_history', 'finished_scope_changed', 'source_rate_limited'}
+        'catalog_issues', 'history_retry_active', 'can_retry_history', 'finished_scope_changed', 'source_rate_limited',
+        'list_only', 'episode_list_ready', 'episode_list_partial'}
 STATUSES = {'running', 'held', 'stopped', 'finished'}
 PHASES = ['existing_backlog', 'lists', 'series', 'archive', 'verify', 'finished']
 RETRY_REASONS = {'connection', 'source', 'images', 'idle'}
@@ -38,6 +39,12 @@ def status_problems(value):
         problems.append(f'unknown keys {sorted(set(value) - KEYS)}')
     if value.get('supported') is not True or value.get('coverage_verified') is not False:
         problems.append('supported/coverage_verified changed')
+    if {'list_only', 'episode_list_ready', 'episode_list_partial'}.intersection(value):
+        if (value.get('list_only') is not True or type(value.get('episode_list_ready')) is not bool
+                or type(value.get('episode_list_partial')) is not bool):
+            problems.append('invalid list-only status')
+        elif value['episode_list_ready'] and value.get('status') != 'stopped':
+            problems.append('episode list ready while the round is active')
     if value.get('speed') not in account_ui.SPEEDS:
         problems.append(f"speed {value.get('speed')!r}")
     from comic_archive.download_selection import validate

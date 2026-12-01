@@ -24,7 +24,8 @@ def locations(raw, index=False):
     if b'<!DOCTYPE' in raw or b'\x00' in raw:
         raise MetadataError('Unsupported Tapas sitemap XML.')
     try:
-        root = ElementTree.fromstring(raw)
+        # The transport bounds the document size. The guard above rejects DTDs and wide encodings.
+        root = ElementTree.fromstring(raw)  # noqa: S314
     except ElementTree.ParseError:
         raise MetadataError('Tapas returned an unreadable sitemap.') from None
     parent, child = ('sitemapindex', 'sitemap') if index else ('urlset', 'url')
@@ -118,7 +119,7 @@ def account_candidates(inventory, round_id, all_series):
     conditions = ' OR '.join('instr(s.provenance,?)>0' for _ in origins)
     # A list task can already have checked some series and closed its scan cycle.
     ids = {r[0] for r in inventory.db.execute(
-        'SELECT s.id FROM series s LEFT JOIN series_scans sc ON sc.series_id=s.id WHERE (' + conditions + ') '
+        'SELECT s.id FROM series s LEFT JOIN series_scans sc ON sc.series_id=s.id WHERE (' + conditions + ') '  # noqa: S608 -- origins are bound parameters
         'AND (sc.observed_at IS NULL OR julianday(?) IS NULL OR julianday(sc.observed_at)<julianday(?))',
         (*map(json.dumps, origins), round_id, round_id))}
     return [s for s in inventory.scan_candidates(all_series=all_series) if s['id'] in ids]
@@ -142,8 +143,10 @@ def prepare(db, round_id):
     row = db.execute("SELECT value FROM settings WHERE key='public_catalog_round'").fetchone()
     if row is None or row[0] != round_id:
         with db:
-            for table in ('catalog_sources', 'catalog_links', 'catalog_seen', 'catalog_issues'):
-                db.execute('DELETE FROM ' + table)
+            db.execute('DELETE FROM catalog_sources')
+            db.execute('DELETE FROM catalog_links')
+            db.execute('DELETE FROM catalog_seen')
+            db.execute('DELETE FROM catalog_issues')
             db.executemany('INSERT INTO catalog_sources(source) VALUES (?)', [(s,) for s in (INDEX, *SECTIONS)])
             db.execute("INSERT OR REPLACE INTO settings VALUES ('public_catalog_round',?)", (round_id,))
 
@@ -220,13 +223,13 @@ def reconcile(adapter, inventory, round_id, check, *, steps=8):
                         matched = (' FROM catalog_links l JOIN catalog_list_matches m ON m.url=l.url '
                                    'JOIN series s ON s.id=m.series_id WHERE l.done=0 AND m.round_id=?')
                         db.execute("INSERT OR IGNORE INTO catalog_seen SELECT 'sitemap',s.id" + matched, (round_id,))
-                        db.execute('UPDATE catalog_links SET done=1 WHERE url IN (SELECT l.url' + matched + ')', (round_id,))
+                        db.execute('UPDATE catalog_links SET done=1 WHERE url IN (SELECT l.url' + matched + ')', (round_id,))  # noqa: S608 -- fixed join, bound round
                         # An unchanged sitemap can contain tens of thousands of known slugs.
                         # Reuse their verified IDs in this transaction. Episode access is checked separately.
                         known = (' FROM catalog_links l JOIN catalog_identities c ON c.url=l.url AND c.modified=l.modified '
                                  'JOIN series s ON s.id=c.series_id WHERE l.done=0')
                         db.execute("INSERT OR IGNORE INTO catalog_seen SELECT 'sitemap',s.id" + known)
-                        db.execute('UPDATE catalog_links SET done=1 WHERE url IN (SELECT l.url' + known + ')')
+                        db.execute('UPDATE catalog_links SET done=1 WHERE url IN (SELECT l.url' + known + ')')  # noqa: S608 -- fixed join
                     if partial:
                         db.execute("INSERT OR IGNORE INTO catalog_issues VALUES (?,'sitemap_incomplete')", (source,))
                     db.execute('UPDATE catalog_sources SET done=1,partial=? WHERE source=?', (partial, source))

@@ -495,6 +495,19 @@ class BetaJourneyTest {
             await("last selected episode") { device.hasObject(By.textContains("Format example · Episode 17")) }
             device.pressBack()
             assertEquals(0, observe().getInt("asset_requests"))
+
+            allowFixtureConnectionIfHeld()
+            app.fixture().callAttr("seed_known_free_novel", app.workspace.root.absolutePath)
+            click("Details")
+            click("Retry purchase history")
+            await("known novel saved after its purchase was recovered", 150_000) { exportableCount() == 1 }
+            val novel = archives().single()
+            assertEquals("epub", novel.extension)
+            ZipFile(novel).use { zip ->
+                val chapter = zip.getInputStream(zip.getEntry("EPUB/chapter.xhtml")).bufferedReader().use { it.readText() }
+                assertTrue(chapter.contains(observe().getString("novel_text")))
+            }
+            assertFalse(observe().getBoolean("locked_reader_requested"))
         }
     }
 

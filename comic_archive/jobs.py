@@ -792,7 +792,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             library_series = set()
             library_page_count = 0
             resolved_cards = {}
-            def observe_card(item):
+            def observe_card(item, category=category, resolved_cards=resolved_cards):
                 key, url, title = item.get('source_series_id'), item.get('source_url'), item['title']
                 if provider == sites.DEFAULT and isinstance(url, str):
                     from . import tapas_catalog
@@ -813,7 +813,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                 if key is not None:
                     inventory.observe(key, title, [], category)
                 return key
-            def library_checkpoint(value, category=category, library_series=library_series):
+            def library_checkpoint(value, category=category, library_series=library_series, observe_card=observe_card):
                 nonlocal library_page_count
                 if value.get('authenticated') is not True or value.get('membership_verified') is not True or value.get('scope')!=category:
                     raise MetadataError('The account reading-list checkpoint scope was not verified.')

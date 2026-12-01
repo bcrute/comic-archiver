@@ -35,6 +35,8 @@ class AndroidGoTests(unittest.TestCase):
         task = 'job-' + 'a' * 24
         db = self.record()
         try:
+            # This fixture predates public catalog enrollment. A resumed round keeps its old scope.
+            db.execute("DELETE FROM lists WHERE category='public_catalog'")
             db.execute("UPDATE state SET status='stopped'")
             db.executemany('UPDATE lists SET read_at=?, complete=0, observed_series_count=0 WHERE category=?',
                            [('2026-10-01T00:00:00+00:00', c) for c in read])

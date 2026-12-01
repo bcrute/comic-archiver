@@ -19,6 +19,8 @@ _blocked = threading.Event()
 _installed = False
 _did_block = False
 _upgrade_pending = False
+_paid_history = False
+_comic_owned = False
 _requests = set()
 _request_count = 0
 _asset_requests = 0
@@ -53,8 +55,8 @@ NOVEL_TEXT = 'A silver fixture chapter survives a cold restart.'
 def episode(key, *, novel=False, locked=False):
     return {'id': key, 'title': 'Silver Chapter One' if novel else ('Locked Gate' if locked else 'Golden Open'),
             'scene': 3 if key == 9002 else 2 if locked else 1,
-            'must_pay': locked, 'scheduled': False, 'book': novel, 'free': not novel and not locked,
-            'unlocked': novel and not locked, 'closing_date': None}
+            'must_pay': locked, 'scheduled': False, 'book': novel, 'free': not novel and not locked and not (_comic_owned and key == 9001),
+            'unlocked': (novel or (_comic_owned and key == 9001)) and not locked, 'closing_date': None}
 
 
 def series(key):
@@ -161,9 +163,10 @@ def serve(request):
         if path == '/' and host == 'tapas.io':
             return httpx.Response(200, html='<html><body><a href="/reading-list">Library</a></body></html>')
         if path == '/profile/transactions' and host == 'tapas.io':
-            # The stand-in account bought nothing: the first page of its purchase history is empty and the last.
+            body = ('<div class="tr"><div>Episode unlock</div><a href="/series/silver-novel">Novel</a></div>'
+                    if _paid_history else '')
             return httpx.Response(200, json={'code': 200, 'data': {'pagination': {'index': 0, 'has_next': False},
-                                                                   'body': ''}})
+                                                                   'body': body}})
         if path == '/reading-list':
             category = request.url.params.get('category', 'UPDATED')
             page = request.url.params.get('pageNumber', '1')
@@ -236,6 +239,13 @@ _native_diagnostic_geometry = False
 _native_library_diagnostics = []
 _native_operation_counts = {}
 _native_failures = []
+
+
+def enable_paid_history(comic_owned=False):
+    # Purchase history names only the novel. The comic can have a permanent unlock found through lists.
+    global _paid_history, _comic_owned
+    _paid_history = True
+    _comic_owned = comic_owned
 
 
 def enable_native_discovery_diagnostic():
@@ -451,3 +461,15 @@ def seed_partial_list_receipt(root, count=16):
         for category in download_control.lists(session):
             db.execute('INSERT OR REPLACE INTO lists VALUES (?,?,?,?)', (category, now, int(category != 'recent'), 1))
     download_control._transaction(session, library, seed, create=True, require_queue=False)
+
+
+def seed_known_free_novel(root):
+    """The last round saw the novel as free. The next history page reports its purchase."""
+    from pathlib import Path
+    from comic_archive import download_selection
+    from comic_archive.inventory import Inventory
+    with Inventory(Path(root) / 'Library') as inventory:
+        download_selection.save(inventory.db, dict(bought=True, free=False, limited=False, unclassified=False))
+        inventory.observe('2002', 'Silver Novel', [dict(id='9100', title='Silver Chapter One', order=1,
+                          access_state='tapas_free')], 'subscribed')
+    enable_paid_history()
