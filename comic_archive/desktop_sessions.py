@@ -84,15 +84,20 @@ def has_profile(site):
     return bool(profile and profile[0] == site.key and _plain(accounts.joinpath(*profile, 'state.json')).is_file())
 
 
-def open_session(directory, site, workspace_id):
+def open_session(directory, site, workspace_id, library_root):
     """Migrate before publishing the mapping. Remove the old bytes only after both are durable."""
     if sites.find(site.key) is None or not re.fullmatch(r'[0-9a-f]{32}', workspace_id):
         raise ArchiveError('Choose a supported site for private sign-in storage.')
+    identity = _location(directory)
+    if osdep.WINDOWS:
+        # The user may mount the library drive at a junction. Resolve only that
+        # root; keep checking every app-owned entry below it for redirection.
+        directory = library_root.resolve(strict=True) / directory.relative_to(library_root)
+    _plain(directory)
     if (directory / 'site').exists() and sites.of_session(directory) != site:
         raise ArchiveError('The library sign-in belongs to another site.')
     accounts = _folder(state_location() / 'accounts')
     provider = _folder(accounts / site.key)
-    identity = _location(directory)
     mapping = _folder(accounts / 'locations') / identity
     current = provider / 'current'
     # The archive's stable workspace ID survives moving or renaming its drive.

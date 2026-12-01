@@ -709,8 +709,14 @@ class AppRuntimeTests(unittest.TestCase):
         # The library folder itself, and those around it, are the person's own: a drive mounted in a folder, say.
         mounted = junction(self, self.home / 'mounted', self.home / 'drive')
         runtime = app_runtime.Runtime(mounted / 'Comic Archiver'); self.addCleanup(runtime.stop, 0)
+        previous = mounted / 'Comic Archiver/Tapas/.comic-session'
+        store_session({'cookies': [], 'origins': []}, previous)
         runtime.start()
         self.assertEqual(runtime.folder, mounted / 'Comic Archiver/Tapas/Library')
+        self.assertEqual(load_session(previous), {'cookies': [], 'origins': []})
+        self.assertEqual(state_file(previous), runtime.state)
+        self.assertTrue(runtime.state.is_relative_to(self.state))
+        self.assertFalse((previous / 'state.json').exists())
 
     def test_a_provider_replaced_by_a_junction_after_preflight_is_refused_before_private_state_is_created(self):
         root = self.home / 'changed-during-opening'

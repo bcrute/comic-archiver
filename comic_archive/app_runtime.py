@@ -427,9 +427,9 @@ class Runtime:
                         if background.stop(session, wait_seconds=35).get('running') is not False:
                             raise LibraryBusy('The downloader is stopping. Reopen the library when it finishes.')
                     with LibraryLock(session / 'worker' / '.runtime'):
-                        state = desktop_sessions.open_session(session, self.site, registry.workspace_id)
+                        state = desktop_sessions.open_session(session, self.site, registry.workspace_id, root)
                 else:
-                    state = desktop_sessions.open_session(session, self.site, registry.workspace_id)
+                    state = desktop_sessions.open_session(session, self.site, registry.workspace_id, root)
         except (OSError, sqlite3.Error) as error:
             LOG.error('library cannot be opened: %s', describe(error))
             raise ArchiveError(UNWRITABLE) from None
