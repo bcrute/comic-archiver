@@ -9,12 +9,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import io.github.bcrute.comicarchiver.runtime.WorkingLibraryChoice
 import androidx.compose.foundation.rememberScrollState
@@ -179,31 +175,31 @@ private fun LibraryChoiceRow(state: WorkingLibrariesState, choice: WorkingLibrar
                             actions: WorkingLibraryActions, onRename: () -> Unit) {
     val title = state.displayName(choice)
     val ready = !state.busy && !state.pending && !state.loading
-    var menu by remember(choice.id) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (choice.current) {
             Text(say("libraries.active_name", "name" to title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        } else {
-            OutlinedButton(onClick = { actions.select(choice.id) }, enabled = ready && choice.available,
-                modifier = Modifier.weight(1f).semantics { contentDescription = say("libraries.use_working_library", "title" to title) }) {
-                Text(title)
-            }
-        }
-        Box {
-            IconButton(onClick = { menu = true }, enabled = ready) {
-                Icon(Icons.Default.MoreVert, contentDescription = say("libraries.options_for", "title" to title))
-            }
-            DropdownMenu(menu && ready, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text(say("libraries.rename")) }, onClick = {
-                    menu = false
-                    onRename()
-                })
-                if (choice.current) {
+            Box {
+                var menu by remember(choice.id) { mutableStateOf(false) }
+                TextButton(onClick = { menu = true }, enabled = ready,
+                    modifier = Modifier.semantics { contentDescription = say("libraries.options_for", "title" to title) }) {
+                    Text(say("libraries.options"))
+                }
+                DropdownMenu(menu && ready, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(say("libraries.rename")) }, onClick = { menu = false; onRename() })
                     DropdownMenuItem(text = { Text(say("libraries.reopen_working_library_2")) },
                         enabled = choice.available, onClick = { menu = false; actions.select(choice.id) })
                     if (choice.hasSource) DropdownMenuItem(text = { Text(say("libraries.refresh_from_source_folder")) },
                         onClick = { menu = false; actions.refresh() })
                 }
+            }
+        } else {
+            OutlinedButton(onClick = { actions.select(choice.id) }, enabled = ready && choice.available,
+                modifier = Modifier.weight(1f).semantics { contentDescription = say("libraries.use_working_library", "title" to title) }) {
+                Text(title)
+            }
+            TextButton(onClick = onRename, enabled = ready,
+                modifier = Modifier.semantics { contentDescription = say("libraries.rename_named", "title" to title) }) {
+                Text(say("libraries.rename"))
             }
         }
     }

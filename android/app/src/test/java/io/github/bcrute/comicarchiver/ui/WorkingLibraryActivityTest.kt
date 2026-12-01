@@ -4,6 +4,8 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.DocumentsContract.Document
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -119,7 +121,7 @@ class WorkingLibraryActivityTest {
         val rename = "Options for $oldName"
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(rename))
         compose.onNodeWithContentDescription(rename).performClick()
-        compose.onNodeWithText("Rename").performClick()
+        compose.onNode(hasText("Rename") and hasAnyAncestor(isPopup())).performClick()
         compose.onNodeWithText("Library name").performTextReplacement("Named current library")
         compose.onNodeWithText("Save name").performClick()
         await { !app.workingLibraries.state.value.loading && app.libraryLocations.current().label == "Named current library" }

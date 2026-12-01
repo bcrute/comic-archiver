@@ -1156,16 +1156,14 @@ class RenderedScreensTest {
             compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(description))
             compose.onNodeWithContentDescription(description).assertIsDisplayed()
         }
-        val rename = "Options for Library · working copy 3"
+        val rename = "Rename Library · working copy 3"
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(rename))
         compose.onNodeWithContentDescription(rename).performClick()
-        compose.onNodeWithText("Rename").performClick()
         compose.onNodeWithText("Library name").performTextReplacement("Cancelled")
         compose.onNodeWithText("Cancel").performClick()
         assertTrue(renamed.isEmpty())
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(rename))
         compose.onNodeWithContentDescription(rename).performClick()
-        compose.onNodeWithText("Rename").performClick()
         compose.onNodeWithText("Library name").performTextReplacement("original")
         compose.onNodeWithText("Save name").assertIsNotEnabled()
         compose.onNodeWithText("Library name").performTextReplacement("Illustrated reader")
