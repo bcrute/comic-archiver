@@ -140,10 +140,30 @@ class SafExportRuntime(
         }
     }
 
+    /** Metadata-only preview. The full manual export still hashes every original. */
+    internal fun inventory(): Map<String, ArchiveStamp> {
+        val args = JSONObject().put("root", workspaceRootArg).put("inventory", true)
+        val result = JSONObject(bridge.dispatch(OP_MANIFEST, args.toString()))
+        check(result.optBoolean("ok"))
+        val rows = result.getJSONObject("result").getJSONArray("files")
+        return buildMap {
+            for (index in 0 until rows.length()) {
+                val row = rows.getJSONArray(index)
+                put(row.getString(0), ArchiveStamp(row.getLong(1), row.getLong(2)))
+            }
+        }
+    }
+
+    internal fun copyChanged(target: SafExportTarget, paths: Set<String>, stopped: () -> Boolean): ExportSummary {
+        val args = JSONObject().put("root", workspaceRootArg).put("paths", org.json.JSONArray(paths.toList()))
+        val manifest = ExportManifestParser.parse(bridge.dispatch(OP_MANIFEST, args.toString()))
+        check(!manifest.refused && manifest.invalid == 0 && manifest.entries.map { it.relpath }.toSet() == paths)
+        return exporter.exportBatch(target, manifest.entries, shouldStop = stopped)
+    }
+
     /** Cooperative stop; the running batch then reports itself interrupted, never complete. */
     fun stopExport() {
         active.get()?.set(true)
-        exporter.requestStop()
     }
 
     /** Manifest entries point under the app-private Library only; anything else is refused. */

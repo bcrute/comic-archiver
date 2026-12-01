@@ -115,6 +115,26 @@ class AndroidCardTests(unittest.TestCase):
         self.assertEqual(parts(), ('Done', 'go', 'Start', True, True, True, 'slow', True, 'Download: Unavailable'))
         self.assertEqual(self.card()['tone'], 'success')
 
+    def test_a_signed_in_card_says_which_series_start_will_download(self):
+        # Signed out there is no download to speak of.
+        self.assertEqual(self.card()['chosen'], '')
+        self.sign_in()
+        # Before any list is read nothing can be counted, and everything listed will be taken.
+        self.assertEqual(self.card()['chosen'], 'Chosen to download: everything in your lists')
+        self.registry.listed = {'series_count': 1460, 'selected_series_count': 1460}
+        self.assertEqual(self.card()['chosen'], 'Chosen to download: all 1,460 series in your lists')
+        # A reading that fails keeps the line, as it keeps the card's counts.
+        self.registry.unreadable = True
+        self.assertEqual(self.card()['chosen'], 'Chosen to download: all 1,460 series in your lists')
+        self.registry.unreadable = False
+        # The line follows the choices the reading found, not a fixed word.
+        read = self.cards._read
+        with patch.object(self.cards, '_read', side_effect=lambda *given: read(*given) | {'bulk': 'off'}):
+            self.assertEqual(self.card()['chosen'], 'Chosen to download: nothing')
+        self.cards.forget()
+        self.registry.unreadable = True
+        self.assertEqual(self.card()['chosen'], '')
+
     def test_a_card_carries_the_downloads_own_word_for_the_phones_top_card(self):
         self.sign_in()
         self.assertEqual(self.card()['download'], '')
@@ -459,6 +479,47 @@ class EpisodeInventoryBridgeTests(OpenedLibrary):
         self.assertEqual(self.shown(registry), (1, False, False))
         self.start()
         self.assertEqual(self.shown(registry), (3, True, True))
+
+    def test_the_card_counts_the_chosen_series_from_the_librarys_own_status(self):
+        # Through the real status, not a stand-in: the count of chosen series has to reach the card.
+        self.seed(self.root / 'Library')
+        android_session.mark_signed_in(self.root / '.comic-session', sites.named('tapas'))
+
+        def chosen():
+            return self.call('site_cards', base_root=str(self.root))['result']['cards'][0]['chosen']
+
+        def left_out():
+            return self.call('site_cards', base_root=str(self.root))['result']['cards'][0]['left_out']
+
+        self.assertEqual(chosen(), 'Chosen to download: all 2 series in your lists')
+        self.assertEqual(left_out(), '')
+        self.call('choose_comics', base_root=str(self.root), site='tapas', series_id='42', chosen=False)
+        self.assertEqual(chosen(), 'Chosen to download: 1 of 2 series in your lists')
+        self.call('choose_comics', base_root=str(self.root), site='tapas', series_id='42', chosen=True)
+        self.assertEqual(chosen(), 'Chosen to download: all 2 series in your lists')
+        self.call('choose_comics', base_root=str(self.root), chosen=False)
+        self.assertEqual(chosen(), 'Chosen to download: nothing')
+        self.call('choose_comics', base_root=str(self.root), chosen=True)
+        # A series the site only offers free episodes of is counted while Free is chosen, and not without it.
+        from comic_archive import download_selection
+        from comic_archive.inventory import Inventory
+        with Inventory(self.root / 'Library') as inventory:
+            inventory.observe('44', 'Offered free', [], 'free_episodes')
+        self.assertEqual((chosen(), left_out()), ('Chosen to download: all 3 series in your lists', ''))
+        with Inventory(self.root / 'Library') as inventory:
+            download_selection.save(inventory.db, dict.fromkeys(download_selection.TYPES, True) | {'free': False})
+        self.assertEqual(chosen(), 'Chosen to download: all 2 series in your lists')
+        # The Library's Episodes view says what it is not showing, so that the series is not taken for lost.
+        self.assertEqual(left_out(), "Not shown while Free is off: 1 series known only from the site's free listings or public catalog.")
+        # With Limited unlocks off as well, a series known only from the Wait Until Free list goes too, and both are named.
+        with Inventory(self.root / 'Library') as inventory:
+            inventory.observe('45', 'Waiting until free', [], 'wait_until_free')
+        self.assertEqual(chosen(), 'Chosen to download: all 3 series in your lists')
+        with Inventory(self.root / 'Library') as inventory:
+            download_selection.save(inventory.db, dict.fromkeys(download_selection.TYPES, True) | {'free': False, 'limited': False})
+        self.assertEqual((chosen(), left_out()), ('Chosen to download: all 2 series in your lists',
+                         'Not shown while Free and Limited unlocks are off: '
+                         "2 series known only from the site's free listings, public catalog or Wait Until Free."))
 
     def test_choose_comics_updates_only_future_acquisitions_and_never_starts_a_worker(self):
         self.seed(self.root / 'Library')

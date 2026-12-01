@@ -904,6 +904,38 @@
   "test": "test_a_task_no_worker_got_to_is_given_the_receipt_of_a_stopped_one_and_other_tasks_are_left_alone"
  },
  {
+  "id": "queue-space-counts-unchecked-series",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "size = waiting * EPISODE_BYTES",
+  "new": "size = (waiting + checks * 24) * EPISODE_BYTES",
+  "test_file": "test_estimate.py",
+  "test": "test_old_library_gets_independent_persistent_active_paces"
+ },
+ {
+  "id": "list-only-shows-downloads",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "if waiting and not list_only:",
+  "new": "if waiting:",
+  "test_file": "test_estimate.py",
+  "test": "test_old_library_gets_independent_persistent_active_paces"
+ },
+ {
+  "id": "list-checks-ignore-unselected-series",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "work['list_checks' if list_only else 'file_checks']",
+  "new": "work['file_checks']",
+  "test_file": "test_estimate.py",
+  "test": "test_old_library_gets_independent_persistent_active_paces"
+ },
+ {
+  "id": "download-time-uses-check-pace",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "eta(waiting, work['save_pace'])",
+  "new": "eta(waiting, work['check_pace'])",
+  "test_file": "test_estimate.py",
+  "test": "test_old_library_gets_independent_persistent_active_paces"
+ },
+ {
   "id": "unchecked-series-counted-as-holding-nothing",
   "source": "comic_archive/estimate.py",
   "old": "expected = waiting + unchecked * EPISODES_PER_SERIES",
@@ -1786,8 +1818,8 @@
  {
   "id": "saved-library sends its private sort order to the page",
   "source": "comic_archive/saved_library.py",
-  "old": "files = [{k:v for k,v in r.items() if k != 'order'} for r in rows[offset:offset+limit]]",
-  "new": "files = rows[offset:offset+limit]",
+  "old": "if k not in ('order', 'folder')",
+  "new": "if k != 'folder'",
   "test_file": "test_saved_library.py",
   "test": "test_series_sort_lists_episodes_in_their_order_not_by_the_words_of_their_titles"
  },
@@ -6826,8 +6858,8 @@
  {
   "id": "dashboard-shows-diagnostics-instead-of-summary",
   "source": "comic_archive/window_pages.py",
-  "old": "        self._fields(summary['rows'])",
-  "new": "        self._fields(v['rows'])",
+  "old": "        self._fields(summary['rows'], dashboard_model.card_work(s, list_mode))",
+  "new": "        self._fields(v['rows'], dashboard_model.card_work(s, list_mode))",
   "test_file": "test_window_pages.py",
   "test": "test_all_provider_cards_hide_internal_backlogs_without_recreating_fields"
  },
@@ -10090,8 +10122,8 @@
  {
   "id": "isolate-streak-never-reset-by-success",
   "source": "comic_archive/jobs.py",
-  "old": "            if not held:\n                set_aside_streak.clear()\n",
-  "new": "            if False:\n                set_aside_streak.clear()\n",
+  "old": "                set_aside_streak.clear()\n            scan_counts['series_checks_completed'] += 1",
+  "new": "                pass\n            scan_counts['series_checks_completed'] += 1",
   "test_file": "test_scan_gaps.py",
   "test": "test_different_failures_do_not_add_up_and_a_success_breaks_the_run"
  },
@@ -10714,8 +10746,8 @@
  {
   "id": "comic-excluded-gap-still-holds",
   "source": "comic_archive/inventory.py",
-  "old": "if chosen is not None and not includes(chosen, row['series_id']):",
-  "new": "if False:",
+  "old": "if row['series_id'] in out or chosen is not None and not includes(chosen, row['series_id']):",
+  "new": "if row['series_id'] in out:",
   "test_file": "test_comic_selection.py",
   "test": "test_scan_limit_applies_after_selection_and_excluded_gaps_do_not_hold_completion"
  },
@@ -12870,6 +12902,598 @@
   "new": "if False:",
   "test_file": "test_storage_model.py",
   "test": "test_the_key_check_is_described_as_it_goes"
+ },
+ {
+  "id": "new-version-line-wraps-in-a-narrow-column",
+  "source": "comic_archive/window_pages.py",
+  "old": "self.update_notice = kit.label('', wrap=False)",
+  "new": "self.update_notice = kit.label('')",
+  "test_file": "test_window_pages.py",
+  "test": "test_the_new_version_line_stays_on_one_line_and_starts_where_the_header_starts"
+ },
+ {
+  "id": "new-version-line-starts-at-the-window-edge",
+  "source": "comic_archive/window_pages.py",
+  "old": "margins=(edges.left(), 8, edges.right(), 8)",
+  "new": "margins=(0, 8, 0, 8)",
+  "test_file": "test_window_pages.py",
+  "test": "test_the_new_version_line_stays_on_one_line_and_starts_where_the_header_starts"
+ },
+ {
+  "id": "dashboard-foot-drops-the-installed-version",
+  "source": "comic_archive/window_pages.py",
+  "old": "        notes.addWidget(self.version)\n",
+  "new": "        pass\n",
+  "test_file": "test_window_pages.py",
+  "test": "test_the_dashboard_ends_with_the_installed_version"
+ },
+ {
+  "id": "saved-library lists every series when one folder is asked for",
+  "source": "comic_archive/saved_library.py",
+  "old": "            and (folder is None or r.get('folder') == folder)\n",
+  "new": "",
+  "test_file": "test_saved_library.py",
+  "test": "test_one_series_is_listed_by_its_folder_alone_whatever_its_title_shares_with_others"
+ },
+ {
+  "id": "saved-library sends the folder name with the rows",
+  "source": "comic_archive/saved_library.py",
+  "old": "if k not in ('order', 'folder')",
+  "new": "if k != 'order'",
+  "test_file": "test_saved_library.py",
+  "test": "test_one_series_is_listed_by_its_folder_alone_whatever_its_title_shares_with_others"
+ },
+ {
+  "id": "saved-library leaves a cloud copy out of its series' folder",
+  "source": "comic_archive/saved_library.py",
+  "old": "location, downloadable=False, order=item_order, folder=folder.name)",
+  "new": "location, downloadable=False, order=item_order)",
+  "test_file": "test_saved_library.py",
+  "test": "test_a_cloud_copy_is_listed_with_the_series_of_its_folder"
+ },
+ {
+  "id": "saved-library takes any text as a series folder",
+  "source": "comic_archive/saved_library.py",
+  "old": "        if folder and not re.fullmatch(",
+  "new": "        if False and not re.fullmatch(",
+  "test_file": "test_saved_library.py",
+  "test": "test_the_folder_of_one_series_is_asked_for_by_a_plain_name_only"
+ },
+ {
+  "id": "saved-library takes a hidden folder as a series folder",
+  "source": "comic_archive/saved_library.py",
+  "old": "r'(?![.])[^/",
+  "new": "r'[^/",
+  "test_file": "test_saved_library.py",
+  "test": "test_the_folder_of_one_series_is_asked_for_by_a_plain_name_only"
+ },
+ {
+  "id": "phone series list does not name the series' folder",
+  "source": "android/app/src/main/python/app_bridge.py",
+  "old": "                \"folder\": folder.name,\n",
+  "new": "                \"folder\": \"\",\n",
+  "test_file": "test_app_bridge.py",
+  "test": "test_a_listed_series_opens_to_its_own_files_on_this_device_in_their_order"
+ },
+ {
+  "id": "phone opened-folder list takes the one-series option",
+  "source": "android/app/src/main/python/app_bridge.py",
+  "old": "        if \"folder\" in checked:\n",
+  "new": "        if False:\n",
+  "test_file": "test_app_bridge.py",
+  "test": "test_one_series_files_are_asked_for_by_a_plain_folder_name_and_never_of_an_opened_folder"
+ },
+ {
+  "id": "phone file list refuses the one-series option",
+  "source": "android/app/src/main/python/app_bridge.py",
+  "old": "                                                         \"folder\"}:",
+  "new": "                                                         }:",
+  "test_file": "test_app_bridge.py",
+  "test": "test_a_listed_series_opens_to_its_own_files_on_this_device_in_their_order"
+ },
+ {
+  "id": "card says everything is chosen although series are listed",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "    if not total:\n        return say('window.chosen_everything_in_your_lists')",
+  "new": "    if total:\n        return say('window.chosen_everything_in_your_lists')",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_a_card_says_which_series_are_chosen_by_count_and_never_claims_more_than_it_knows"
+ },
+ {
+  "id": "card says all series are chosen when none is",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "    if bulk == 'off':\n        return say('window.chosen_nothing')\n    if bulk != 'mixed':",
+  "new": "    if bulk == 'offf':\n        return say('window.chosen_nothing')\n    if bulk != 'mixed':",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_a_card_says_which_series_are_chosen_by_count_and_never_claims_more_than_it_knows"
+ },
+ {
+  "id": "card says all series are chosen when some were unchecked",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "    if bulk != 'mixed':\n        return say('window.chosen_all_series'",
+  "new": "    if bulk:\n        return say('window.chosen_all_series'",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_a_card_says_which_series_are_chosen_by_count_and_never_claims_more_than_it_knows"
+ },
+ {
+  "id": "card counts series when only single episodes were chosen",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "    if chosen in (0, total):",
+  "new": "    if chosen in (0,):",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_a_card_says_which_series_are_chosen_by_count_and_never_claims_more_than_it_knows"
+ },
+ {
+  "id": "paid-list-promises-downloads",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "        if list_only:\n            note =",
+  "new": "        if not list_only:\n            note =",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_paid_scope_explains_what_the_count_means_in_each_mode"
+ },
+ {
+  "id": "paid-note-shown-with-free",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "!= ['bought']",
+  "new": "== []",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_paid_scope_explains_what_the_count_means_in_each_mode"
+ },
+ {
+  "id": "phone card says which series are chosen before sign-in",
+  "source": "comic_archive/android_cards.py",
+  "old": "if s.series_bulk and v['signout_visible']:",
+  "new": "if s.series_bulk:",
+  "test_file": "test_android_cards.py",
+  "test": "test_a_signed_in_card_says_which_series_start_will_download"
+ },
+ {
+  "id": "phone card always says every series is chosen",
+  "source": "comic_archive/android_cards.py",
+  "old": "s.series_bulk = bulk",
+  "new": "s.series_bulk = 'on'",
+  "test_file": "test_android_cards.py",
+  "test": "test_a_signed_in_card_says_which_series_start_will_download"
+ },
+ {
+  "id": "chosen series count does not reach the card",
+  "source": "comic_archive/local_library.py",
+  "old": "'lists_left_out','selected_series_count','episode_count',",
+  "new": "'lists_left_out','episode_count',",
+  "test_file": "test_android_cards.py",
+  "test": "test_the_card_counts_the_chosen_series_from_the_librarys_own_status"
+ },
+ {
+  "id": "series left out by another episode type than Free",
+  "source": "comic_archive/series_scope.py",
+  "old": "    if chosen['free']:\n        return frozenset()",
+  "new": "    if chosen['bought']:\n        return frozenset()",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_only_a_series_known_from_the_free_list_alone_is_left_out"
+ },
+ {
+  "id": "checked series known only from the free list stays in view",
+  "source": "comic_archive/series_scope.py",
+  "old": "names = set(json.loads(origins)) - CHECK_ORIGINS",
+  "new": "names = set(json.loads(origins))",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_only_a_series_known_from_the_free_list_alone_is_left_out"
+ },
+ {
+  "id": "paid series known only from the free list is left out",
+  "source": "comic_archive/series_scope.py",
+  "old": "db.execute('SELECT series_id FROM download_paid_series'))",
+  "new": "db.execute('SELECT series_id FROM download_paid_series WHERE 0'))",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_only_a_series_known_from_the_free_list_alone_is_left_out"
+ },
+ {
+  "id": "series with a saved episode is left out",
+  "source": "comic_archive/series_scope.py",
+  "old": "FROM episodes WHERE status='archived'\"))",
+  "new": "FROM episodes WHERE status='missing'\"))",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_only_a_series_known_from_the_free_list_alone_is_left_out"
+ },
+ {
+  "id": "free episodes list read with Free switched off",
+  "source": "comic_archive/series_scope.py",
+  "old": "return (FREE_LIST if category == 'public_catalog' else category) not in lists_left_out(db, site)",
+  "new": "return True",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_only_a_series_known_from_the_free_list_alone_is_left_out"
+ },
+ {
+  "id": "unchecked series counted as picked",
+  "source": "comic_archive/series_scope.py",
+  "old": "    if not chosen['default']:\n        found.difference_update(chosen['exceptions'])",
+  "new": "    if chosen['default']:\n        found.difference_update(chosen['exceptions'])",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_series_or_an_episode_the_reader_picked_is_never_left_out"
+ },
+ {
+  "id": "unchecked episode counted as a pick of its series",
+  "source": "comic_archive/series_scope.py",
+  "old": "for series, picked in episode_choices(db).values() if picked)",
+  "new": "for series, picked in episode_choices(db).values() if not picked)",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_series_or_an_episode_the_reader_picked_is_never_left_out"
+ },
+ {
+  "id": "left-out series is still checked",
+  "source": "comic_archive/inventory.py",
+  "old": "        rows = [row for row in rows if row['id'] not in out]\n",
+  "new": "        rows = list(rows)\n",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_left_out_series_is_not_checked_counted_or_listed_and_comes_back_with_free"
+ },
+ {
+  "id": "left-out series counted among those still to check",
+  "source": "comic_archive/inventory.py",
+  "old": "if row[0] not in held and row[0] not in out]",
+  "new": "if row[0] not in held]",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_left_out_series_is_not_checked_counted_or_listed_and_comes_back_with_free"
+ },
+ {
+  "id": "left-out series counted among the chosen",
+  "source": "comic_archive/inventory.py",
+  "old": "series_selection = comic_clause(self.db, 's') if in_view == '1' else f\"({comic_clause(self.db, 's')}) AND {in_view}\"",
+  "new": "series_selection = comic_clause(self.db, 's')",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_left_out_series_is_not_checked_counted_or_listed_and_comes_back_with_free"
+ },
+ {
+  "id": "left-out series counted among the listed",
+  "source": "comic_archive/inventory.py",
+  "old": "'listed_series_count': self.db.execute('SELECT COUNT(*) FROM series s WHERE ' + in_view)",
+  "new": "'listed_series_count': self.db.execute('SELECT COUNT(*) FROM series s')",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_left_out_series_is_not_checked_counted_or_listed_and_comes_back_with_free"
+ },
+ {
+  "id": "left-out series shown in the Episodes listing",
+  "source": "comic_archive/episode_index.py",
+  "old": "AND NOT left_out(s.id) GROUP BY s.id",
+  "new": "GROUP BY s.id",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_left_out_series_is_not_checked_counted_or_listed_and_comes_back_with_free"
+ },
+ {
+  "id": "failed check of a left-out series holds the round",
+  "source": "comic_archive/inventory.py",
+  "old": "if row['series_id'] in out or chosen is not None and not includes(chosen, row['series_id']):",
+  "new": "if chosen is not None and not includes(chosen, row['series_id']):",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_check_that_failed_on_a_left_out_series_does_not_hold_the_round"
+ },
+ {
+  "id": "card counts every recorded series although some are left out",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "number(status.get('listed_series_count', status.get('series_count')))",
+  "new": "number(status.get('series_count'))",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_status_without_the_count_of_listed_series_counts_them_all"
+ },
+ {
+  "id": "round reads the free episodes list with Free switched off",
+  "source": "comic_archive/download_control.py",
+  "old": "unread = [c for c in _lists_read(session, library, enrolled) if not enrolled.get(c)]",
+  "new": "unread = [c for c in enrolled if not enrolled.get(c)]",
+  "test_file": "test_download_control.py",
+  "test": "test_with_free_switched_off_a_round_reads_and_counts_four_lists_and_free_brings_the_fifth_back"
+ },
+ {
+  "id": "round counts the free episodes list with Free switched off",
+  "source": "comic_archive/download_control.py",
+  "old": "    categories = _lists_read(session, library, rows)\n    read = [c for c in categories if c in rows",
+  "new": "    categories = tuple(rows)\n    read = [c for c in categories if c in rows",
+  "test_file": "test_download_control.py",
+  "test": "test_with_free_switched_off_a_round_reads_and_counts_four_lists_and_free_brings_the_fifth_back"
+ },
+ {
+  "id": "listed series count does not reach the card",
+  "source": "comic_archive/local_library.py",
+  "old": "'series_count','listed_series_count','lists_left_out',",
+  "new": "'series_count','lists_left_out',",
+  "test_file": "test_android_cards.py",
+  "test": "test_the_card_counts_the_chosen_series_from_the_librarys_own_status"
+ },
+ {
+  "id": "series out of view are not said",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "    if hidden <= 0:\n        return ''",
+  "new": "    if hidden <= 5:\n        return ''",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_series_out_of_view_are_counted_in_words_and_nothing_is_said_when_none_is"
+ },
+ {
+  "id": "series out of view said from a status without their count",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "hidden = total - number(status.get('listed_series_count', total))",
+  "new": "hidden = total - number(status.get('listed_series_count'))",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_series_out_of_view_are_counted_in_words_and_nothing_is_said_when_none_is"
+ },
+ {
+  "id": "phone card does not say which series are out of view",
+  "source": "comic_archive/android_cards.py",
+  "old": "'left_out': series_left_out(s.status),",
+  "new": "'left_out': '',",
+  "test_file": "test_android_cards.py",
+  "test": "test_the_card_counts_the_chosen_series_from_the_librarys_own_status"
+ },
+ {
+  "id": "desktop library does not say which series are out of view",
+  "source": "comic_archive/window_library.py",
+  "old": "                messages.append(f'{site.name}: {note}')\n        text =",
+  "new": "        text =",
+  "test_file": "test_window_pages.py",
+  "test": "test_series_out_of_view_are_named_above_the_list_which_is_read_again_when_they_change"
+ },
+ {
+  "id": "desktop library keeps old lists when series go out of view",
+  "source": "comic_archive/window_library.py",
+  "old": "            self.left_out_said = left_out\n            self.list_refresh_pending = True\n",
+  "new": "            self.left_out_said = left_out\n",
+  "test_file": "test_window_pages.py",
+  "test": "test_series_out_of_view_are_named_above_the_list_which_is_read_again_when_they_change"
+ },
+ {
+  "id": "desktop library reads its lists again though nothing went out of view",
+  "source": "comic_archive/window_library.py",
+  "old": "        if left_out != self.left_out_said:",
+  "new": "        if True:",
+  "test_file": "test_window_pages.py",
+  "test": "test_series_out_of_view_are_named_above_the_list_which_is_read_again_when_they_change"
+ },
+ {
+  "id": "wait until free list left out although Limited unlocks is chosen",
+  "source": "comic_archive/series_scope.py",
+  "old": "    if chosen['limited']:\n        return frozenset({FREE_LIST})",
+  "new": "    if chosen['limited']:\n        return frozenset({FREE_LIST, WAIT_LIST})",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_only_a_series_known_from_the_free_list_alone_is_left_out"
+ },
+ {
+  "id": "wait until free list read with Free and Limited unlocks both off",
+  "source": "comic_archive/series_scope.py",
+  "old": "        return frozenset({FREE_LIST, WAIT_LIST, *OWN_LISTS})\n    return frozenset({FREE_LIST, WAIT_LIST})",
+  "new": "        return frozenset({FREE_LIST, WAIT_LIST, *OWN_LISTS})\n    return frozenset({FREE_LIST})",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_and_limited_unlocks_the_wait_until_free_list_is_left_out_as_well"
+ },
+ {
+  "id": "series on a list still read is left out",
+  "source": "comic_archive/series_scope.py",
+  "old": "if names <= skipped:",
+  "new": "if names & skipped:",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_only_a_series_known_from_the_free_list_alone_is_left_out"
+ },
+ {
+  "id": "status does not say which lists are left out",
+  "source": "comic_archive/inventory.py",
+  "old": "'lists_left_out': sorted(series_scope.lists_left_out(self.db)),",
+  "new": "'lists_left_out': [],",
+  "test_file": "test_series_scope.py",
+  "test": "test_without_free_and_limited_unlocks_the_wait_until_free_list_is_left_out_as_well"
+ },
+ {
+  "id": "series out of view named for the Free list alone when two lists are left out",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "both = 'wait_until_free' in skipped",
+  "new": "both = False",
+  "test_file": "test_dashboard_model.py",
+  "test": "test_series_out_of_view_are_counted_in_words_and_nothing_is_said_when_none_is"
+ },
+ {
+  "id": "lists left out do not reach the card",
+  "source": "comic_archive/local_library.py",
+  "old": "'listed_series_count','lists_left_out','selected_series_count',",
+  "new": "'listed_series_count','selected_series_count',",
+  "test_file": "test_android_cards.py",
+  "test": "test_the_card_counts_the_chosen_series_from_the_librarys_own_status"
+ },
+ {
+  "id": "round reads the wait until free list with Free and Limited unlocks off",
+  "source": "comic_archive/download_control.py",
+  "old": "            return tuple(c for c in categories if series_scope.reads(inventory.db, c, site))",
+  "new": "            return tuple(c for c in categories if c == 'wait_until_free' or series_scope.reads(inventory.db, c, site))",
+  "test_file": "test_download_control.py",
+  "test": "test_with_free_and_limited_unlocks_off_a_round_reads_three_lists"
+ },
+ {
+  "id": "purchase history stands in for the lists with another episode type chosen",
+  "source": "comic_archive/series_scope.py",
+  "old": "    if any(chosen[key] for key in TYPES if key != 'bought'):\n        return None",
+  "new": "    if chosen['free'] or chosen['limited']:\n        return None",
+  "test_file": "test_series_scope.py",
+  "test": "test_with_only_paid_chosen_the_purchase_history_stands_in_for_every_list"
+ },
+ {
+  "id": "purchase history assumed for a record that holds none",
+  "source": "comic_archive/series_scope.py",
+  "old": "        return 'history' if site is not None else None",
+  "new": "        return 'history'",
+  "test_file": "test_series_scope.py",
+  "test": "test_with_only_paid_chosen_the_purchase_history_stands_in_for_every_list"
+ },
+ {
+  "id": "reader's own lists read although the purchase history stands in for them",
+  "source": "comic_archive/series_scope.py",
+  "old": "        return frozenset({FREE_LIST, WAIT_LIST, *OWN_LISTS})\n",
+  "new": "        return frozenset({FREE_LIST, WAIT_LIST})\n",
+  "test_file": "test_series_scope.py",
+  "test": "test_with_only_paid_chosen_the_purchase_history_stands_in_for_every_list"
+ },
+ {
+  "id": "purchase history that ended unread still stands in for the lists",
+  "source": "comic_archive/series_scope.py",
+  "old": "    return 'history' if value['status'] == 'checked' or pending(record) else None",
+  "new": "    return 'history'",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_purchase_history_that_was_not_read_through_does_not_stand_in_for_the_readers_own_lists"
+ },
+ {
+  "id": "purchase history progress that cannot be read is relied on",
+  "source": "comic_archive/series_scope.py",
+  "old": "    except ArchiveError:\n        return None\n    if not value:",
+  "new": "    except ArchiveError:\n        return 'history'\n    if not value:",
+  "test_file": "test_series_scope.py",
+  "test": "test_a_purchase_history_that_was_not_read_through_does_not_stand_in_for_the_readers_own_lists"
+ },
+ {
+  "id": "series out of view under only Paid named for the free lists",
+  "source": "comic_archive/dashboard_model.py",
+  "old": "    if 'subscribed' in skipped:\n        return say('library.not_shown_while_only_paid_is_on', count=display(hidden))\n",
+  "new": "",
+  "test_file": "test_series_scope.py",
+  "test": "test_with_only_paid_chosen_the_purchase_history_stands_in_for_every_list"
+ },
+ {
+  "id": "round with only Paid chosen reads the lists of a record with no history yet",
+  "source": "comic_archive/download_control.py",
+  "old": "            return tuple(c for c in categories if series_scope.reads(inventory.db, c, site))",
+  "new": "            return tuple(c for c in categories if series_scope.reads(inventory.db, c))",
+  "test_file": "test_download_control.py",
+  "test": "test_with_only_paid_chosen_a_round_reads_no_list_and_begins_with_the_purchase_history"
+ },
+ {
+  "id": "round with only Paid chosen ends before its purchase history is begun",
+  "source": "comic_archive/download_control.py",
+  "old": "        waiting['remaining'] += 1\n    if unread and value['stage'] in ('series', 'archive', 'verify'):",
+  "new": "        pass\n    if unread and value['stage'] in ('series', 'archive', 'verify'):",
+  "test_file": "test_download_control.py",
+  "test": "test_with_only_paid_chosen_a_round_reads_no_list_and_begins_with_the_purchase_history"
+ },
+ {
+  "id": "purchase history owed again after the round has read it",
+  "source": "comic_archive/download_control.py",
+  "old": "                    and state(inventory).get('round') != round_id)",
+  "new": "                    and True)",
+  "test_file": "test_download_control.py",
+  "test": "test_with_only_paid_chosen_a_round_reads_no_list_and_begins_with_the_purchase_history"
+ },
+ {
+  "id": "purchase history begun by Go with no series chosen",
+  "source": "comic_archive/download_control.py",
+  "old": "    if (not unread and (list_only or not waiting.get('none_selected'))\n",
+  "new": "    if (not unread\n",
+  "test_file": "test_download_control.py",
+  "test": "test_with_only_paid_chosen_and_no_series_chosen_go_reads_no_purchase_history"
+ },
+ {
+  "id": "purchase history asked of a site that keeps none",
+  "source": "comic_archive/series_scope.py",
+  "old": "    return site is not None and site.key in HISTORY_SITES",
+  "new": "    return site is not None",
+  "test_file": "test_download_control.py",
+  "test": "test_with_only_paid_chosen_webtoon_reads_its_unlocked_list_alone"
+ },
+ {
+  "id": "purchase history read a page a step with only Paid chosen",
+  "source": "comic_archive/jobs.py",
+  "old": "                pages = 10 if series_scope.purchases_only(inventory.db) else 1",
+  "new": "                pages = 1",
+  "test_file": "test_jobs.py",
+  "test": "test_with_only_paid_chosen_a_step_reads_the_purchase_history_several_pages_at_a_time"
+ },
+ {
+  "id": "unlocked list does not stand in for the reader's own lists",
+  "source": "comic_archive/series_scope.py",
+  "old": "    if site is not None and PURCHASED_LIST in site.lists:\n        return 'list'\n",
+  "new": "",
+  "test_file": "test_series_scope.py",
+  "test": "test_with_only_paid_chosen_a_site_with_an_unlocked_list_is_read_from_that_list_alone"
+ },
+ {
+  "id": "site the record remembers is not read back",
+  "source": "comic_archive/series_scope.py",
+  "old": "    return sites.named(row[0]) if row is not None else None",
+  "new": "    return None",
+  "test_file": "test_series_scope.py",
+  "test": "test_with_only_paid_chosen_a_site_with_an_unlocked_list_is_read_from_that_list_alone"
+ },
+ {
+  "id": "purchase history assumed for a site with neither a history nor an unlocked list",
+  "source": "comic_archive/series_scope.py",
+  "old": "    if site is not None and not keeps_history(site):\n        return None\n",
+  "new": "",
+  "test_file": "test_series_scope.py",
+  "test": "test_with_only_paid_chosen_a_site_with_an_unlocked_list_is_read_from_that_list_alone"
+ },
+ {
+  "id": "site remembered once is never replaced",
+  "source": "comic_archive/series_scope.py",
+  "old": "    if row is None or row[0] != site.key:",
+  "new": "    if row is None:",
+  "test_file": "test_series_scope.py",
+  "test": "test_with_only_paid_chosen_a_site_with_an_unlocked_list_is_read_from_that_list_alone"
+ },
+ {
+  "id": "step does not write down the record's site",
+  "source": "comic_archive/jobs.py",
+  "old": "            series_scope.remember_site(inventory.db, provider)",
+  "new": "            pass",
+  "test_file": "test_jobs.py",
+  "test": "test_a_step_writes_down_which_site_the_record_belongs_to"
+ },
+ {
+  "id": "tappytoon reads its other lists with only Paid chosen",
+  "source": "comic_archive/series_scope.py",
+  "old": "OWN_LISTS = ('subscribed', 'updated', 'recent')",
+  "new": "OWN_LISTS = ('subscribed', 'updated')",
+  "test_file": "test_download_control.py",
+  "test": "test_with_only_paid_chosen_tappytoon_reads_its_unlocked_list_alone"
+ },
+ {
+  "id": "a partial series check keeps an unrelated series in paid-only scope",
+  "source": "comic_archive/series_scope.py",
+  "old": "'episode_check', 'partial_series_list'",
+  "new": "'episode_check'",
+  "test_file": "test_series_scope.py",
+  "test": "test_partial_series_checks_on_skipped_lists_do_not_expand_paid_only_scope"
+ },
+ {
+  "id": "thorough ownership still trusts history alone",
+  "source": "comic_archive/series_scope.py",
+  "old": "if thorough_ownership(db):",
+  "new": "if False:",
+  "test_file": "test_download_control.py",
+  "test": "test_thorough_paid_only_round_keeps_history_and_reads_three_tapas_lists"
+ },
+ {
+  "id": "library refresh forgets the requested site card",
+  "source": "comic_archive/window_library.py",
+  "old": "self.pending_provider = provider",
+  "new": "self.pending_provider = None",
+  "test_file": "test_window_pages.py",
+  "test": "test_last_site_card_opens_after_an_in_flight_library_refresh"
+ },
+ {
+  "id": "an unset ownership preference disables the recommended check",
+  "source": "comic_archive/download_selection.py",
+  "old": "DEFAULT_THOROUGH = True",
+  "new": "DEFAULT_THOROUGH = False",
+  "test_file": "test_download_selection.py",
+  "test": "test_thorough_unset_is_on_and_explicit_off_survives_other_choices_and_restart"
+ },
+ {
+  "id": "comics-folder-preview",
+  "source": "android/app/src/main/python/app_bridge.py",
+  "old": "return {\"files\": _stat_facts(series, library)}",
+  "new": "return {\"files\": []}",
+  "test_file": "test_app_bridge.py",
+  "test": "test_folder_preview_and_incremental_copy_read_only_finished_local_archives"
+ },
+ {
+  "id": "comics-folder-delta",
+  "source": "android/app/src/main/python/app_bridge.py",
+  "old": "return {\"entries\": _manifest(series, library, set(paths))}",
+  "new": "return {\"entries\": _manifest(series, library)}",
+  "test_file": "test_app_bridge.py",
+  "test": "test_folder_preview_and_incremental_copy_read_only_finished_local_archives"
  },
  {
   "id": "history retry overlooks newly purchased known episodes",

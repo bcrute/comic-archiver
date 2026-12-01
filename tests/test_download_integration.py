@@ -669,6 +669,45 @@ class DownloadIntegrationTests(unittest.TestCase):
         self.assertEqual(self.images(previous_calls + self.adapter.transport.calls), 4)
         self.assertEqual(receipt.read_bytes(), retained)
 
+    def test_paid_list_then_explicit_episode_download_survives_restart(self):
+        from comic_archive import comic_selection, download_selection
+
+        def signed_in_reader():
+            reader = OfflineAdapter()
+            reader.purchase_history_page = lambda cursor: {
+                'authenticated': True, 'scope_verified': True, 'links': ['https://tapas.io/series/comic'],
+                'record_ids': ['purchase'], 'next_cursor': None, 'boundary_verified': True, 'page_identity': 'index:0'}
+            reader.purchase_series_identity = lambda url: {'source_series_id': '42', 'title': 'Comic'}
+            reader.inspect_library = lambda category: self.fail(f'Unexpected paid-only list: {category}')
+            return reader
+
+        self.adapter = signed_in_reader()
+        with Inventory(self.library) as inventory:
+            download_selection.save(inventory.db, {kind: kind == 'bought' for kind in download_selection.TYPES}
+                                    | {'thorough_ownership': False})
+        download_control.start(self.session, self.library, list_only=True)
+        self.assertTrue(self.drive(stop=lambda state: state.get('episode_list_ready'))['episode_list_ready'])
+        self.assertEqual(library_archives(self.library), [])
+        self.assertEqual(self.images(), 0)
+        with Inventory(self.library) as inventory:
+            self.assertFalse(download_selection.thorough_ownership(inventory.db))
+            comic_selection.change(inventory.db, False)
+            comic_selection.change_episode(inventory.db, True, '42', '82')
+        self.start()
+        self.drive(crash_after_archive_receipt=True)
+        files = library_archives(self.library)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(self.episode_rows('82')[0][0], 'archived')
+        original = files[0].read_bytes()
+        self.adapter = signed_in_reader()
+        self.assertEqual(self.drive()['status'], 'finished')
+        self.start()
+        self.assertEqual(self.drive()['status'], 'finished')
+        self.assertEqual(library_archives(self.library), files)
+        self.assertEqual(files[0].read_bytes(), original)
+        self.assertEqual(self.images(), 0)
+        self.assertEqual(verify(self.library, decode_images=True), [])
+
     def test_login_failure_never_retries_until_go_after_signing_in(self):
         self.adapter.transport.account = None
         self.start()

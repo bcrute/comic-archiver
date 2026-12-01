@@ -649,6 +649,7 @@ def _settings_unlocked(root):
     saved_extras = account_ui.download_extras(workspace)
     return network.status(workspace.library) | {
         "speed": saved, "speeds": _speed_choices(_site_of(root)),
+        **({"thorough_ownership": chosen.get(download_selection.THOROUGH, download_selection.DEFAULT_THOROUGH)} if _site_of(root) == "tapas" else {}),
         # Which episode types this site downloads, named and explained as on the desktop.
         "download_types": [{"key": key, "label": download_selection.LABELS[key],
                             "help": download_selection.HELP[key], "chosen": chosen[key]}
@@ -721,7 +722,8 @@ def _catalog_registry(root):
 def _catalog_options(args):
     from comic_archive import saved_library
     options = args.get("options", {})
-    if not isinstance(options, dict) or set(options) - {"query", "location", "kind", "sort", "offset", "limit", "refresh"}:
+    if not isinstance(options, dict) or set(options) - {"query", "location", "kind", "sort", "offset", "limit", "refresh",
+                                                         "folder"}:
         raise _BridgeError("bad_request", "Choose supported saved-file filters.")
     values = {}
     for name, value in options.items():
@@ -774,6 +776,9 @@ def _portable_catalog(args):
     def listing(ArchiveError):
         from comic_archive import portable_catalog, saved_library
         checked = _catalog_options(args)
+        if "folder" in checked:
+            # One series' files are asked of the working library only.
+            raise _BridgeError("bad_request", "Choose supported saved-file filters.")
         manifest = saved_library.metadata(manifest_path, portable_catalog.MAX_MANIFEST_BYTES)
         if manifest is None:
             raise ArchiveError("The folder catalog is unavailable. Refresh files or choose the folder again.")
@@ -935,6 +940,8 @@ def _library_listing(args):
             count = meta.get("episode_count")
             kinds = {m.get("content_type") for _, m in episodes}
             result.append({
+                # The folder's own name: what the file list is asked for to show this series' files.
+                "folder": folder.name,
                 "seriesId": _series_identity(folder, meta, episodes),
                 "title": meta.get("title") if isinstance(meta.get("title"), str) else folder.name,
                 # The site's own two shelves: novels when every offered episode is one.
@@ -955,7 +962,7 @@ def _digest(path):
     return value.hexdigest()
 
 
-def _manifest(series, library):
+def _manifest(series, library, paths=None):
     """The exportable manifest (contract §5: CBZ and EPUB only), digests computed over the
     original files as they stand — nothing is re-derived from metadata."""
     entries = []
@@ -963,6 +970,8 @@ def _manifest(series, library):
         identity = _series_identity(folder, meta, episodes)
         for archive, sidecar in episodes:
             if archive.name.endswith(".tar.zst"):
+                continue
+            if paths is not None and archive.relative_to(library).as_posix() not in paths:
                 continue
             episode = sidecar.get("source_episode_id")
             if not (isinstance(episode, str) and episode):
@@ -1004,6 +1013,14 @@ def _export_manifest(args):
     def manifest(ArchiveError):
         library = root / "Library"
         series = _series_folders(root)
+        if args.get("inventory") is True:
+            return {"files": _stat_facts(series, library)}
+        if "paths" in args:
+            paths = args["paths"]
+            if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+                raise _BridgeError("bad_request", "The file selection is unavailable.")
+            # Filter offered files. A request cannot supply a filesystem path to read.
+            return {"entries": _manifest(series, library, set(paths))}
         entries = _manifest(series, library)
         _export_cache.update(root=str(root), facts=_stat_facts(series, library),
                              summary=_summary(entries))

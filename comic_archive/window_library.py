@@ -69,6 +69,8 @@ class EpisodeLibrary:
         self.selection_ready = False
         self.requested_lists = {}
         self.list_refresh_pending = False
+        self.pending_provider = None
+        self.left_out_said = {}
         w = kit.w
         self.widget = w.QWidget()
         self.widget.setObjectName('page')
@@ -202,6 +204,10 @@ class EpisodeLibrary:
         self.update_listing()
         if not busy:
             self.refresh_completed_lists()
+            if not self.changing and self.pending_provider is not None:
+                provider, self.pending_provider = self.pending_provider, None
+                if self.widget.isVisible():
+                    self.show_provider(provider)
 
     def is_list_cleared(self, provider):
         state = self.pages.states.get(provider)
@@ -284,9 +290,21 @@ class EpisodeLibrary:
                     detail = say('dashboard.paused')
             if detail:
                 messages.append(f'{site.name}: {detail}')
+        from .dashboard_model import series_left_out
+        left_out = {}
+        for site in sites.SITES:
+            state = self.pages.states.get(site.key)
+            if site.available and state is not None and (note := series_left_out(state.status)):
+                left_out[site.key] = note
+                messages.append(f'{site.name}: {note}')
         text = '  ·  '.join(messages)
         self.list_notice.setText(text)
         self.list_notice.setVisible(bool(text))
+        if left_out != self.left_out_said:
+            # Series went out of view or came back (Free was switched off or on): the lists read before are old.
+            self.left_out_said = left_out
+            self.list_refresh_pending = True
+            self.refresh_completed_lists()
 
     def refresh_completed_lists(self):
         if self.list_refresh_pending and self.widget.isVisible() and not self.changing:
@@ -483,6 +501,10 @@ class EpisodeLibrary:
         self.refresh_completed_lists()
 
     def show_provider(self, provider):
+        if self.changing:
+            # The current refresh can replace every item, including the one the card requested.
+            self.pending_provider = provider
+            return
         for index in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(index)
             if self.row_key(item) == (provider, None, None):

@@ -50,7 +50,7 @@ def input_record(app, tests, certificate):
             'test_sha256': hashlib.sha256(tests.read_bytes()).hexdigest(), 'cert_sha256': certificate}
 
 
-def run(app, tests, manifest):
+def run(app, tests, manifest, previous_paid=None):
     if ROOT != Path('/job/repo') or os.environ.get('CI') != 'true' or \
             os.environ.get('FLEET_STORAGE_PROJECT') != 'comic-archiver/android':
         raise ValueError('Use the installed CI fleet helper with project comic-archiver/android')
@@ -73,8 +73,15 @@ def run(app, tests, manifest):
         for fixture, key in [(False, 'application_files'), (True, 'fixture_files')]:
             if inputs[key] != source_inputs(fixture):
                 raise ValueError('Rebuild APKs: ' + key + ' changed since compilation')
-        for path, key in [(app, 'app_sha256'), (tests, 'test_sha256')]:
-            if hashlib.sha256(path.read_bytes()).hexdigest() != inputs[key]:
+        packages = [(app, inputs['app_sha256']), (tests, inputs['test_sha256'])]
+        if previous_paid is not None:
+            older = json.loads((previous_paid / 'apk-source-inputs.json').read_text())
+            old_app, old_tests = previous_paid / 'app-debug.apk', previous_paid / 'app-debug-androidTest.apk'
+            if older['cert_sha256'] != inputs['cert_sha256'] or older['app_sha256'] == inputs['app_sha256']:
+                raise ValueError('Expected a previous checkbox build with the same signer')
+            packages.extend([(old_app, older['app_sha256']), (old_tests, older['test_sha256'])])
+        for path, digest in packages:
+            if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                 raise ValueError('APK bytes differ from build manifest: ' + path.name)
             certificate, _ = build._apk_signer_cert_sha256(SDK, '/usr/lib/jvm/java-17-openjdk-amd64/bin/java', path, build.run_tool)
             if not certificate or certificate != inputs['cert_sha256']:
@@ -188,6 +195,46 @@ def run(app, tests, manifest):
                                                    'files/integration-code/partial-account-list.png'], timeout=30)
                 (artifacts / 'partial-account-list.png').write_bytes(picture)
                 clear_target('clear-after-partial-account-list')
+                name = 'ownershipChecksAndKnownDownloadsHaveSeparateEstimates'
+                instrument_paid(name, secrets.token_hex(16), name)
+                for image in ('remaining-downloads.png', 'remaining-list-only.png', 'paid-scope-files.png', 'paid-scope-list.png'):
+                    picture = subprocess.check_output([*prefix, 'exec-out', 'run-as', TARGET, 'cat',
+                                                       'files/integration-code/' + image], timeout=30)
+                    if not picture.startswith(b'\x89PNG\r\n\x1a\n'):
+                        raise RuntimeError('Missing remaining-work screenshot: ' + image)
+                    (artifacts / image).write_bytes(picture)
+                clear_target('clear-after-work-estimates')
+                token = secrets.token_hex(16)
+                for name in ('listPaidEpisodeThenSaveOneArchive', 'paidEpisodeRemainsSingleAfterColdStart'):
+                    instrument_paid(name, token, name)
+                clear_target('clear-after-paid')
+                token = secrets.token_hex(16)
+                for name in ('chooseFolderInAnEmptyLibraryThenSaveAnUnlistedPurchase',
+                             'optedInFolderSurvivesColdStartAndRecoversItsOriginalDocument'):
+                    instrument_paid(name, token, name)
+                checked('fresh-folder-recovery.json', [*prefix, 'shell', 'run-as', TARGET, 'cat',
+                        'files/integration-code/folder-recovery.json'], timeout=30)
+                if previous_paid is not None:
+                    for label, method in [('unset', 'existingPaidOnlyLibraryFindsAnUnlistedPurchaseAfterUpdate'),
+                                          ('opt-out', 'existingExplicitOptOutStillUsesHistoryAfterUpdate')]:
+                        token = secrets.token_hex(16)
+                        clear_target('clear-before-upgrade-' + label)
+                        checked('previous-app-' + label + '.json', [*prefix, 'install', '-r', old_app], timeout=240)
+                        checked('previous-tests-' + label + '.json', [*prefix, 'install', '-r', '-t', old_tests], timeout=240)
+                        instrument_paid('listPaidEpisodeThenSaveOneArchive', token, 'previous-paid-' + label)
+                        checked('current-tests-' + label + '.json', [*prefix, 'install', '-r', '-t', test_apk], timeout=240)
+                        if label == 'opt-out':
+                            instrument_paid('saveExplicitOwnershipOptOutBeforeUpdate', token, 'explicit-prior-choice',
+                                            test_class='PreviousOwnershipPreferenceTest')
+                        checked('updated-app-' + label + '.json', [*prefix, 'install', '-r', app], timeout=240)
+                        instrument_paid(method, token, 'upgraded-paid-' + label)
+                        checked('updated-library-' + label + '.json', [*prefix, 'shell', 'run-as', TARGET, 'cat',
+                                'files/integration-code/paid-upgrade-result.json'], timeout=30)
+                # The interruption journey starts with a clean app and an empty independent fixture provider.
+                for package in (TARGET, TARGET + '.test'):
+                    reset = checked('clear-after-folder-' + package + '.json', [*prefix, 'shell', 'pm', 'clear', package])
+                    if 'Success' not in reset['tail']:
+                        raise RuntimeError('Folder fixture reset failed')
                 return beta.run(adb, serial, avd_name, test_apk, output, runner)
             finally:
                 logs = runner([*prefix, 'logcat', '-d', '-t', '600'], timeout=30, keep_bytes=90000)
@@ -214,5 +261,7 @@ if __name__ == '__main__':
     parser.add_argument('--app', type=Path, required=True)
     parser.add_argument('--tests', type=Path, required=True)
     parser.add_argument('--inputs', type=Path, required=True)
+    parser.add_argument('--previous-paid', type=Path,
+                        help='Previous default-off checkbox build and its matching test APK and input receipt')
     options = parser.parse_args()
-    raise SystemExit(run(options.app, options.tests, options.inputs))
+    raise SystemExit(run(options.app, options.tests, options.inputs, options.previous_paid))

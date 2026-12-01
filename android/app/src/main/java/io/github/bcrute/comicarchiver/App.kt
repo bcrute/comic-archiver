@@ -23,6 +23,7 @@ import io.github.bcrute.comicarchiver.controller.SignInState
 import io.github.bcrute.comicarchiver.controller.DownloadState
 import io.github.bcrute.comicarchiver.browser.NativeBrowserFactory
 import io.github.bcrute.comicarchiver.browser.WebViewEgress
+import io.github.bcrute.comicarchiver.export.ComicsFolder
 import io.github.bcrute.comicarchiver.export.SafExportRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -183,6 +184,18 @@ open class App : Application() {
     }
     val exports: SafExportRuntime get() = exportsFor(selectedKey ?: initialSiteKey)
 
+    private val comicsFolders = mutableMapOf<String, ComicsFolder>()
+    internal fun comicsFolder(id: String) = comicsFolders.getOrPut(id) {
+        ComicsFolder(this, id, processScope,
+            current = { currentLibraryId == id && controller.state.value.let { it.libraryId == id && it.workspaceReady && !it.libraryBusy } },
+            sources = {
+                signInSites.keys.map { key ->
+                    check(workspaceFor(key, id).available)
+                    exportsFor(key, id)
+                }
+            })
+    }
+
     fun exportsFor(key: String, libraryId: String = currentLibraryId): SafExportRuntime {
         val target = workspaceFor(key, libraryId)
         return exportRuntimes.getOrPut(target.identity + if (target.available) "" else "/unavailable") {
@@ -216,7 +229,7 @@ open class App : Application() {
     /** Before any activity exists, so no picker result can be mid-way to its record. */
     protected open fun releaseUnrecordedFolderGrants() {
         try {
-            val exports = SafExportRuntime.recordedTrees(this)
+            val exports = SafExportRuntime.recordedTrees(this) + ComicsFolder.recordedTrees(this)
             val opened = io.github.bcrute.comicarchiver.library.OpenedLibrary.recordedTree(this)
             val working = (libraryLocations.libraries().mapNotNull { it.source } +
                 listOfNotNull(libraryLocations.pending()?.source)).map { it.key }.toSet()

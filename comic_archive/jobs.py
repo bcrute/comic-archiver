@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from contextlib import nullcontext
 from urllib.parse import urlsplit
-from . import sites
+from . import estimate, sites
 from .publication import PublicationStore as Store
 from .archive import atomic_json, verify_episode
 from .errors import (AccessDenied, AssetReadUnavailable, AuthenticationError, LibraryBusy, LibraryMoved, MetadataError,
@@ -396,6 +396,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                             collect(inventory, adapter, budget, extra_row, free_only)
                             summary['extras_episode_ids'].append(key)
                             continue
+                        episode_started = time.monotonic()
                         archived_series=None
                         prepared = False
                         inventory.mark(key, "downloading")
@@ -475,6 +476,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                             except BaseException:
                                 current = None  # The episode itself is saved; only the job stops.
                                 raise
+                            estimate.record_duration(inventory.db, "save", time.monotonic() - episode_started)
                             archived_series=manifest.series
                             consecutive_asset_failures = 0
                             failure_streak.clear()
@@ -716,11 +718,16 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
     purchase_check = {}
     history_skipped = []
     def refresh_inventory(inventory, budget, run_id):
+        from . import series_scope
+        if isinstance(provider, sites.Site):
+            series_scope.remember_site(inventory.db, provider)
         if history_round is not None:
             from .purchase_history import reconcile
             job_progress(inventory.root, run_id, phase='purchase_history')
             try:
-                purchase_check.update(reconcile(adapter, inventory, history_round, budget.check, pages=1, links=10, **({'retry': history_retry} if history_retry else {})))
+                # With the history the only thing read, a step takes its pages together: most name nothing new.
+                pages = 10 if series_scope.purchases_only(inventory.db) else 1
+                purchase_check.update(reconcile(adapter, inventory, history_round, budget.check, pages=pages, links=10, **({'retry': history_retry} if history_retry else {})))
             except ArchiveError as error:
                 # A purchase-history page the site answered with an error must not keep the lists and the series
                 # from being read. It stays pending, so every later step of the round asks for it again.
@@ -869,6 +876,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                 with inventory.db:
                     inventory.db.execute('UPDATE history_retry_series SET checked=1 WHERE id=?', (series_id,))
             if not held:
+                estimate.record_duration(inventory.db, "check", time.monotonic() - check_started)
                 set_aside_streak.clear()
             scan_counts['series_checks_completed'] += 1
             scan_counts['held_series_checks' if held else 'successful_series_checks'] += 1
@@ -906,6 +914,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             series_checkpoint(series_id, held=True)
         for series in candidates:
             budget.check()
+            check_started = time.monotonic()
             job_progress(inventory.root,run_id,phase='scan',series_id=series['id'],**scan_counts)
             try:
                 if getattr(adapter, 'supports_series_seed', False) is True:

@@ -11,7 +11,10 @@ You sign in to the site inside the app, press **Start**, and it works through yo
 you like; next time it picks up where it left off.
 
 Comics are saved as CBZ files and novels as EPUB files, which open in most comic and e-book reader apps. Everything
-goes into a folder called `Comic Archiver` in your user folder, one folder per series.
+goes into a folder called `Comic Archiver` in your user folder on desktop, one folder per series.
+On Android, downloads are available in Library immediately. Choose **Comics folder** in Settings
+to keep verified copies of existing and future downloads in a folder you can open in Files.
+You can skip this choice or turn off future copies and keep the files you already have.
 
 ## Your privacy
 
@@ -79,7 +82,11 @@ Use **Download: All types** on a provider's dashboard card to choose Paid / unlo
 Free, Limited unlocks, and Unknown type episodes. All types are initially selected.
 Paid / unlocked also includes free episodes from series with a recorded permanent
 purchase or unlock. Uncheck Free to leave unrelated free-only series out of future
-downloads, including restoration of deleted episodes. Choices are saved separately
+downloads, including restoration of deleted episodes. With Free unchecked the app also
+skips the site's Free Episodes list, and a series known only from that list is not
+checked or listed, which makes listing much shorter; with Limited unlocks unchecked as
+well, the Wait Until Free list is skipped the same way. A series you bought from, saved
+an episode of or picked yourself always stays. Choices are saved separately
 for each provider and never delete existing files. A running download pauses to
 apply a change, then continues; a paused download stays paused. Limited unlocks are
 existing grants only: the app never starts WUF timers, claims episodes, or buys
@@ -93,6 +100,12 @@ and the public directories, including Community and Mature. The app starts with 
 purchase history, reuses exact series links when it finds them in the sitemap, and resumes interrupted checks.
 A series can be marked paid and still offer free episodes. The app checks the episode listings
 for access before downloading.
+
+On Tapas, when **Paid / unlocked** is the only type checked, **Thorough ownership check**
+is on by default. Tapas purchase history can miss permanent unlocks, so the app also
+checks Subscribed, Updated and Recent. This can take hours. Turn it off for a
+purchase-history-only check. The app remembers your choice. Both modes keep
+the same paid-only file choices, including free companions in a series with a permanent unlock.
 
 ### Optional episode extras
 
@@ -190,7 +203,14 @@ tools, and if you already read in one of them, keep using it. Comic Archiver is 
 - It saves what your account has bought or unlocked on Tapas, Tappytoon and Webtoon, and picks up where it left
   off.
 
-Tapas discovery includes the account Library’s Wait Until Free list as well as Free Episodes.
+Tapas discovery includes the account Library’s Wait Until Free list as well as Free Episodes
+(Free Episodes only while the Free episode type is chosen; Wait Until Free while Free or
+Limited unlocks is).
+With Free enabled, a fresh Tapas round also checks the public comic and novel sitemaps and the
+main, Community and Mature directories. A paused round keeps its original scope when resumed.
+Public discovery saves its place between batches. Comic and novel editions are matched by Tapas ID.
+A series marked Paid can have free episodes. The app checks the episode summaries supplied for
+each series and opens the reader for a selected download. A partial source appears on the site card.
 These lists supply series to check; appearing there does not establish episode access or
 activate an unlock. The app still uses readable episode candidates and the authenticated
 reader response. It does not claim tickets, spend currency, or activate waiting periods.

@@ -30,6 +30,8 @@ QWidget#header, QWidget#signinHeader { background: %(surface)s; border-bottom: 1
 QWidget#header QLabel#brand, QWidget#signinHeader QLabel#signinTitle { font-size: 18px; font-weight: 600; }
 QWidget#header QLabel#brand { font-family: Georgia, "DejaVu Serif", serif; font-size: 26px; font-weight: 700; }
 QFrame#headerRule { background: %(border)s; border: none; min-width: 1px; max-width: 1px; min-height: 30px; max-height: 30px; }
+QFrame#updateBar { background: %(notice)s; border-bottom: 1px solid %(border)s; }
+QFrame#updateBar QLabel { background: transparent; }
 QWidget#signinHeader QLabel { color: %(muted)s; font-size: 14px; }
 QPushButton#nav { min-height: 28px; padding: 8px 18px; border: none; border-radius: 22px; background: transparent;
                   color: %(text)s; font-size: 16px; font-weight: 500; }
@@ -147,6 +149,7 @@ QComboBox#dashboardSpeed:focus { border-color: %(focus)s; }
 QComboBox QAbstractItemView { background: %(surface)s; color: %(text)s; selection-background-color: %(notice)s;
                               selection-color: %(text)s; border: 1px solid %(border)s; }
 QCheckBox, QRadioButton { spacing: 8px; background: transparent; }
+QCheckBox#thoroughOwnership::indicator:focus { border-color: %(focus)s; }
 QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; border: 1px solid %(input-border)s; background: %(surface)s; }
 QCheckBox::indicator { border-radius: 4px; }
 QRadioButton::indicator { border-radius: 9px; }

@@ -423,6 +423,19 @@ class HelperTests(unittest.TestCase):
 
 
 class EpisodeLibraryTests(PagesCase):
+    def test_last_site_card_opens_after_an_in_flight_library_refresh(self):
+        self.open('library')
+        page = self.pages.library
+        self.shell.held = []
+        page.refresh_view()
+        self.pages.open_download_library('tapas')
+        self.pages.open_download_library('webtoon')
+        self.shell.release()
+        current = page.tree.currentItem()
+        self.assertEqual(page.row_key(current), ('webtoon', None, None))
+        self.assertTrue(current.isExpanded())
+        self.assertGreater(current.childCount(), 0)
+
     def test_zero_episode_series_says_nothing_has_been_listed_yet(self):
         row = {'title': 'New series', 'episodes': 0, 'saved': 0}
         self.assertEqual(window_library.series_columns(row)[1], 'No episodes listed yet')
@@ -453,6 +466,26 @@ class EpisodeLibraryTests(PagesCase):
         page.set_busy(False)
         self.assertFalse(page.list_refresh_pending)
         self.assertTrue(page.tree.topLevelItem(0).isExpanded())
+
+    def test_series_out_of_view_are_named_above_the_list_which_is_read_again_when_they_change(self):
+        self.actions.reading['status'].update(series_count=5, listed_series_count=5)
+        self.open('library')
+        page = self.pages.library
+        page.tree.topLevelItem(0).setExpanded(True)
+        self.assertEqual((page.list_notice.text(), len(self.actions.named('episode_inventory'))), ('', 1))
+        # Free switched off: two series leave the list, the page says so and reads the open site again.
+        self.actions.reading['status'].update(listed_series_count=3)
+        self.pages.poll_site('tapas')
+        self.assertEqual(page.list_notice.text(),
+                         "Tapas: Not shown while Free is off: 2 series known only from the site's free listings or public catalog.")
+        self.assertEqual(len(self.actions.named('episode_inventory')), 2)
+        # Nothing changed: said still, and not read again.
+        self.pages.poll_site('tapas')
+        self.assertEqual(len(self.actions.named('episode_inventory')), 2)
+        # Free switched on again: nothing is said, and the list is read once more for the series that came back.
+        self.actions.reading['status'].update(listed_series_count=5)
+        self.pages.poll_site('tapas')
+        self.assertEqual((page.list_notice.text(), len(self.actions.named('episode_inventory'))), ('', 3))
 
     def test_unchecking_an_episode_updates_the_series_and_global_mixed_states(self):
         self.open('library')
@@ -655,6 +688,45 @@ class EpisodeLibraryTests(PagesCase):
 
 
 class DashboardTests(PagesCase):
+    def test_checking_and_saving_estimates_follow_the_chosen_mode(self):
+        self.open()
+        state = self.pages.state
+        state.account.update(configured=True, status='stopped', download_types={'bought': True, 'free': False, 'limited': False, 'unclassified': False})
+        state.status.update(listed_series_count=801, series_bulk='on', episodes_by_status={}, estimate={'waiting_episodes': 8824, 'unchecked_series': 618,
+            'left_bytes': 473_120_000_000, 'free_bytes': 500_000_000_000,
+            'work': {'saves': 8824, 'file_checks': 618, 'list_checks': 618, 'check_pace': 12, 'save_pace': 7.4}})
+        for list_only in (False, True):
+            with mock.patch.object(self.pages, 'episode_list_only', return_value=list_only):
+                self.pages.render()
+                settle()
+            labels = self.card.work_labels
+            self.assertEqual((labels['check'].text(), labels['check_time'].text()), ('618 series to check', '~2 hr'))
+            self.assertTrue(self.card.paid_scope.isVisible())
+            self.assertIn('Search all 801 series for unlocks', self.card.paid_scope.text())
+            self.assertIn('Choose Episode files' if list_only else 'No picks needed', self.card.paid_scope.text())
+            self.assertTrue(labels['check'].isVisible())
+            self.assertEqual(labels['save'].isVisible(), not list_only)
+            self.assertEqual(labels['estimated_space'].isVisible(), not list_only)
+            self.assertFalse(any(widget.isVisible() for widget in self.card.legacy_estimates))
+            if not list_only:
+                self.assertEqual((labels['save'].text(), labels['save_time'].text(), labels['space'].text()),
+                                 ('8,824 episodes to save', '~18 hr', '~176 GB'))
+            if destination := os.environ.get('COMIC_WORK_LAYOUT_ARTIFACTS'):
+                from pathlib import Path
+                mode = 'list-only' if list_only else 'downloads'
+                self.assertTrue(self.card.widget.grab().save(str(Path(destination) / f'desktop-{mode}.png')))
+
+    def test_the_dashboard_ends_with_the_installed_version(self):
+        self.open()
+        line, page = self.dashboard.version, self.dashboard.widget.widget()
+        self.assertEqual(line.text(), 'Version ' + license_texts.version())
+        self.assertTrue(line.isVisibleTo(page))
+        # Nothing the page shows comes after it.
+        foot = line.mapTo(page, QtCore.QPoint(0, 0)).y()
+        after = [label.text() for label in page.findChildren(QtWidgets.QLabel)
+                 if label is not line and label.isVisibleTo(page) and label.mapTo(page, QtCore.QPoint(0, 0)).y() > foot]
+        self.assertEqual(after, [])
+
     def test_unreadable_choices_are_not_displayed_as_all_types(self):
         self.actions.account(status='held', code='controller_failed', download_types=None)
         self.open()
@@ -689,7 +761,9 @@ class DashboardTests(PagesCase):
     def test_download_choice_dialog_checkbox_save_cancel_and_empty_selection(self):
         self.open()
         choices = dict(bought=True, free=False, limited=False, unclassified=False)
-        for accept in (False, True):
+        for accept, use_thorough in ((False, True), (True, False), (True, True)):
+            self.actions.account(download_types=dict.fromkeys(choices, True))
+            self.pages.poll_site("tapas")
             self.shell.is_dark = accept
             window_pages.paint(Q, self.window, accept)
             self.pages.render()
@@ -707,7 +781,9 @@ class DashboardTests(PagesCase):
                     self.assertEqual(dialog.grab().toImage().pixelColor(4, 4).name(),
                                      window_style.colours(accept)['page'])
                     checks = {check.objectName().removeprefix('downloadType_'): check
-                              for check in dialog.findChildren(QtWidgets.QCheckBox)}
+                              for check in dialog.findChildren(QtWidgets.QCheckBox) if check.objectName().startswith('downloadType_')}
+                    thorough = dialog.findChild(QtWidgets.QCheckBox, 'thoroughOwnership')
+                    self.assertFalse(thorough.isVisible())
                     self.assertEqual(set(checks), set(choices))
                     buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
                     save = buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Save)
@@ -715,6 +791,14 @@ class DashboardTests(PagesCase):
                         check.setChecked(False)
                     observations.append(save.isEnabled())
                     checks['bought'].setChecked(True)
+                    self.assertTrue(thorough.isVisible())
+                    self.assertTrue(thorough.isChecked())
+                    if not use_thorough:
+                        thorough.click()
+                    checks['free'].setChecked(True)
+                    self.assertFalse(thorough.isVisible())
+                    checks['free'].setChecked(False)
+                    self.assertEqual(thorough.isChecked(), use_thorough)
                     observations.append(save.isEnabled())
                     buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Save if accept
                                    else QtWidgets.QDialogButtonBox.StandardButton.Cancel).click()
@@ -736,7 +820,9 @@ class DashboardTests(PagesCase):
             self.assertEqual(errors, [])
             self.assertEqual(observations, [False, True])
             self.assertEqual(len(self.actions.named('download_types')), before + int(accept))
-        self.assertEqual(self.actions.named('download_types')[-1][1], (choices,))
+            if accept:
+                expected = choices if use_thorough else choices | {'thorough_ownership': False}
+                self.assertEqual(self.actions.named('download_types')[-1][1], (expected,))
 
     def test_download_menu_opens_the_right_provider_in_library(self):
         from PySide6 import QtTest
@@ -1079,7 +1165,7 @@ class DashboardTests(PagesCase):
         self.pages.open_download_choices('tapas')
         settle()
         self.assertEqual(errors, [])
-        self.assertEqual(seen[0], ['downloadType'] * 4 + ['downloadExtra'] * 4)
+        self.assertEqual(seen[0], ['downloadType', 'thoroughOwnership'] + ['downloadType'] * 3 + ['downloadExtra'] * 4)
         self.assertEqual(seen[1], dict(notes=False, music=True, stats=False, comments=False))
         self.assertIs(seen[2], False)
         self.assertEqual(self.actions.named('download_types')[-1][1],
@@ -1150,7 +1236,7 @@ class DashboardTests(PagesCase):
                             area = dialog.findChild(QtWidgets.QScrollArea)
                             self.assertIsNotNone(area)
                             self.assertEqual(area.horizontalScrollBar().maximum(), 0)
-                            labels = area.widget().findChildren(QtWidgets.QLabel)
+                            labels = [label for label in area.widget().findChildren(QtWidgets.QLabel) if label.isVisible()]
                             self.assertEqual(len(labels), 5)
                             for label in labels:
                                 self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()), label.text())
@@ -3074,6 +3160,34 @@ class UpdateSettingsTests(PagesCase):
             self.assertFalse(self.settings.update_automatic.isChecked())
             self.pages.update_download.click()
             self.assertIn(('open_url', 'https://comicarchiver.com/download.html'), self.shell.calls)
+
+    def test_the_new_version_line_stays_on_one_line_and_starts_where_the_header_starts(self):
+        with mock.patch('comic_archive.updates.fetch', return_value='99.0.0'), \
+                mock.patch.object(license_texts, 'version', return_value='0.5.4'):
+            self.open('settings/about')
+            self.settings.update_check.click()
+            settle()
+            notice, button, bar = self.pages.update_notice, self.pages.update_download, self.pages.update_banner
+            self.assertEqual(notice.text(), 'Comic Archiver 99.0.0 is available.')
+            self.assertEqual(button.text(), 'Get the update')
+            # One line, never squeezed into a narrow column that wraps.
+            self.assertFalse(notice.wordWrap())
+            self.assertGreaterEqual(notice.width(), notice.fontMetrics().horizontalAdvance(notice.text()))
+            # The strip spans the window; its words start under the header's first item, the button follows them.
+            self.assertEqual(bar.width(), self.pages.widget.width())
+            first = self.pages.header.widget.layout().itemAt(0).widget()
+            origin = QtCore.QPoint(0, 0)
+            self.assertEqual(notice.mapTo(self.pages.widget, origin).x(), first.mapTo(self.pages.widget, origin).x())
+            self.assertGreaterEqual(button.x(), notice.x() + notice.width())
+            self.assertEqual(self.settings.update_automatic.text(), 'Check automatically once a day')
+            if destination := os.environ.get('COMIC_LAYOUT_ARTIFACTS'):
+                from pathlib import Path
+                self.pages.go_to('dashboard')
+                for dark in (False, True):
+                    window_pages.paint(Q, self.window, dark)
+                    settle()
+                    top = self.window.grab(QtCore.QRect(0, 0, self.window.width(), 220))
+                    self.assertTrue(top.save(str(Path(destination) / f"update-line-{'dark' if dark else 'light'}.png")))
 
     def test_opt_in_and_opt_out_are_saved_and_disable_future_requests(self):
         with mock.patch('comic_archive.updates.fetch', return_value='99.0.0') as fetch:

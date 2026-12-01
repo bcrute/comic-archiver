@@ -183,8 +183,8 @@ class LocalWorkspaceRegistry:
     def status(self,owner,workspace_id):
         workspace=self.resolve(owner,workspace_id)
         data=library_status(workspace.library,workspace.session)
-        result={k:data[k] for k in ('inventory_complete','last_completed_scan','series_count','episode_count','episodes_by_status','selected_episodes_by_status','episode_types','unsupported_by_reason','unsaved_by_code',
-                                   'scan_remaining_series_count','series_without_scan_checkpoint_count',
+        result={k:data[k] for k in ('inventory_complete','last_completed_scan','series_count','listed_series_count','lists_left_out','selected_series_count','episode_count','episodes_by_status','selected_episodes_by_status','episode_types','unsupported_by_reason','unsaved_by_code',
+                                   'series_bulk','scan_remaining_series_count','series_without_scan_checkpoint_count',
                                    'series_without_episode_observations_count','series_scan_gap_count','series_scan_gaps','scan_cycle_started','scan_freshness','progress','worker','source_recovery','queue_priority','estimate')}
         result['unsupported_titles'] = data.get('unsupported_titles', [])
         result['unsupported_next_offset'] = data.get('unsupported_next_offset')

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 from catalog_fixture import document
-from comic_archive import tapas_catalog as catalog
+from comic_archive import download_selection, series_scope, tapas_catalog as catalog
 from comic_archive.errors import MetadataError, NetworkUnavailable
 from comic_archive.inventory import Inventory
 
@@ -32,6 +32,10 @@ class PublicCatalog(unittest.TestCase):
                 self.assertEqual(result['observed_series_count'], 3)
                 self.assertEqual([c.args[0] for c in adapter.catalog_document.call_args_list].count(catalog.INDEX), 1)
                 self.assertEqual({r[0] for r in inv.db.execute('SELECT id FROM series')}, {'99', '42', '43'})
+                download_selection.save(inv.db, dict(bought=False, free=False, limited=True, unclassified=False))
+                self.assertEqual(series_scope.left_out(inv.db), {'99', '42', '43'})
+                inv.observe('42', 'Followed comic', [], 'subscribed')
+                self.assertEqual(series_scope.left_out(inv.db), {'99', '43'})
                 adapter.sitemap_identity.reset_mock()
                 self.assertTrue(catalog.reconcile(adapter, inv, 'new', lambda: None, steps=20)['complete'])
                 adapter.sitemap_identity.assert_not_called()

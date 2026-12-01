@@ -169,19 +169,44 @@ def lists(session):
     return sites.of_session(Path(session)).lists
 
 
+def _keeps_purchase_history(session):
+    """Whether the site this sign-in belongs to has a purchase history a round reads."""
+    from . import series_scope
+    return series_scope.keeps_history(sites.of_session(Path(session)))
+
+
 def _lists_read(session, library, enrolled=()):
+    """The lists a round reads under the present choices: the site's, less the Free Episodes list while the Free
+    episode type is switched off, and less the reader's own lists while their purchases stand in (series_scope).
+    A library with no record yet reads them all, as does one whose choices cannot be read: reading too much
+    loses nothing."""
     categories = lists(session)
-    if 'public_catalog' not in enrolled or sites.of_session(Path(session)) != sites.DEFAULT:
+    if 'public_catalog' in enrolled and sites.of_session(Path(session)) == sites.DEFAULT:
+        categories += ('public_catalog',)
+    if not (Path(library) / '.archive-state/inventory.sqlite3').is_file():
         return categories
-    if (Path(library) / '.archive-state/inventory.sqlite3').is_file():
-        from .download_selection import read
-        try:
-            with Inventory(library, read_only=True) as inventory:
-                if not read(inventory.db)['free']:
-                    return tuple(c for c in categories if c != 'free_episodes')
-        except (ArchiveError, sqlite3.Error, OSError):
-            pass
-    return categories + ('public_catalog',)
+    from . import series_scope
+    site = sites.of_session(Path(session))
+    try:
+        with Inventory(library, read_only=True) as inventory:
+            return tuple(c for c in categories if series_scope.reads(inventory.db, c, site))
+    except (ArchiveError, sqlite3.Error, OSError):
+        return categories
+
+
+def _history_owed(session, library, round_id):
+    """Whether the purchase history is all this round reads and the round has not begun it. A list read begins
+    it otherwise; with no list to read, a series step must."""
+    if not _keeps_purchase_history(session) or not (Path(library) / '.archive-state/inventory.sqlite3').is_file():
+        return False
+    from . import series_scope
+    from .purchase_history import state
+    try:
+        with Inventory(library, read_only=True) as inventory:
+            return (series_scope.purchases_only(inventory.db, sites.of_session(Path(session)))
+                    and state(inventory).get('round') != round_id)
+    except (ArchiveError, sqlite3.Error, OSError):
+        return False
 
 
 def _root(session, library, *, require_queue=True):
@@ -615,6 +640,9 @@ def _next(db, value, session, library):
     value['episodes_waiting'] = waiting['pending']
     enrolled = dict(db.execute('SELECT category,read_at FROM lists'))
     unread = [c for c in _lists_read(session, library, enrolled) if not enrolled.get(c)]
+    if (not unread and (list_only or not waiting.get('none_selected'))
+            and _history_owed(session, library, value['round_started_at'])):
+        waiting['remaining'] += 1
     if unread and value['stage'] in ('series', 'archive', 'verify'):
         value['stage'] = 'lists'
     if value['stage'] in ('archive', 'verify') and waiting['remaining']:
@@ -628,7 +656,7 @@ def _next(db, value, session, library):
     options, speed = _pace(session)
     reading = value['stage'] in ('lists', 'series')
     discovery = ({'history_round': value['round_started_at']}
-                 if sites.of_session(Path(session)).key == 'tapas' and (list_only or not waiting.get('none_selected')) else {})
+                 if _keeps_purchase_history(session) and (list_only or not waiting.get('none_selected')) else {})
     if unread and value['stage'] == 'lists' and unread[0] == 'public_catalog':
         discovery['catalog_round'] = value['round_started_at']
     if list_only:

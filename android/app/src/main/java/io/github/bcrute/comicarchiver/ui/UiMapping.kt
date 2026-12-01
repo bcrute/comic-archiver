@@ -106,6 +106,7 @@ private fun AppState.siteCard(choice: SiteChoice, controls: Boolean): SiteCardUi
         selection = card?.selection?.takeIf { it.isNotBlank() } ?: say("window.download_all_types"),
         selectionEnabled = controls && !settingsBusy,
         listOnly = card?.listOnly == true, hasEpisodes = card?.hasEpisodes == true, hasList = card?.hasList == true,
+        chosen = card?.chosen.orEmpty(), work = card?.work, selectionNote = card?.selectionNote.orEmpty(),
         unsupportedOffset = card?.unsupportedOffset, details = card?.details.orEmpty(), canRetryHistory = controls && card?.canRetryHistory == true,
         action = action,
         actionText = when (action) {
@@ -139,6 +140,7 @@ fun LibraryEntry.toSeriesUi(): LibrarySeriesUi = LibrarySeriesUi(
     },
     episodeCount = episodeCount,
     savedCount = savedCount,
+    folder = folder,
 )
 
 fun AppState.toLibraryUi(): List<LibrarySeriesUi> = library.map { it.toSeriesUi() }

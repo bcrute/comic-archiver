@@ -343,6 +343,7 @@ class State:
     library_root: str = None  # The folder chosen in Settings, which every site's own folder is in.
     cloud_offered: bool = True
     status: dict = None
+    series_bulk: str = ''  # Which series are chosen, as last read: 'on' for all, 'off' for none, 'mixed'.
     account: dict = None
     site_auth: dict = None
     network: dict = None
@@ -514,6 +515,101 @@ def download_choice(account):
     value = (say('window.all_types') if count == len(TYPES) else say('window.paid_series') if chosen.get('bought') and count == 1
              else LABELS[next(key for key in TYPES if chosen.get(key))] if count == 1 else say('window.n_types', n=count))
     return say('window.download_value', value=value), '\n'.join(f'{LABELS[key]}: {HELP[key]}' for key in TYPES if chosen.get(key))
+
+
+def _listed_series_count(status):
+    return number(status.get('listed_series_count', status.get('series_count')))
+
+
+def series_choice(status, bulk):
+    """A card's line for which series its site downloads. status is the site's status with its counts of listed
+    and chosen series; bulk is 'on' for every series, 'off' for none, 'mixed' when series or single episodes
+    were chosen one by one. Before any list is read there is nothing to count, and everything listed is taken."""
+    status = status or {}
+    # Counted over the series the download looks at; a status from before that count says them all.
+    total = _listed_series_count(status)
+    chosen = number(status.get('selected_series_count'))
+    if not total:
+        return say('window.chosen_everything_in_your_lists')
+    if bulk == 'off':
+        return say('window.chosen_nothing')
+    if bulk != 'mixed':
+        return say('window.chosen_all_series', count=display(total))
+    if chosen in (0, total):
+        # Every series or none, with single episodes checked or unchecked inside them.
+        return say('window.chosen_your_choice_of_episodes', count=display(total))
+    return say('window.chosen_of_series', chosen=display(chosen), count=display(total))
+
+
+def paid_series_choice(status, account, bulk, list_only):
+    """Explain the search scope separately from what the selected mode does with its matches."""
+    from .download_selection import TYPES
+    types = (account or {}).get('download_types')
+    if not isinstance(types, dict) or [key for key in TYPES if types.get(key)] != ['bought']:
+        return '', ''
+    status = status or {}
+    total = _listed_series_count(status)
+    if list_only or bulk == 'on':
+        scope = say('window.search_all_series', count=display(total)) if total else say('window.search_your_series')
+        if list_only:
+            note = say('window.paid_list_matches') if bulk == 'on' else say('window.paid_list_with_picks')
+            return scope, note
+        return scope, say('window.paid_save_matches')
+    if bulk == 'off':
+        return say('window.chosen_nothing'), ''
+    return series_choice(status, bulk), say('window.paid_picked_matches')
+
+
+def series_left_out(status):
+    """What to say where a site's series are listed when some are out of view (series_scope); '' when none is."""
+    status = status or {}
+    total = number(status.get('series_count'))
+    hidden = total - number(status.get('listed_series_count', total))
+    if hidden <= 0:
+        return ''
+    skipped = status.get('lists_left_out') or ()
+    both = 'wait_until_free' in skipped
+    if 'subscribed' in skipped:
+        return say('library.not_shown_while_only_paid_is_on', count=display(hidden))
+    if both:
+        return say('library.not_shown_while_free_and_limited_are_off', count=display(hidden))
+    return say('library.not_shown_while_free_is_off', count=display(hidden))
+
+
+def card_work(state, list_only):
+    """Display the work this mode will actually do, using each activity's own pace."""
+    estimate = ((state.status or {}).get('estimate') or {}) if state else {}
+    work = estimate.get('work')
+    if work is None:
+        return None
+    account = state.account or {}
+    result = {}
+    if (not (account.get('configured') or state.status.get('session_configured')) or
+            account.get('status') == 'finished' or account.get('code') == 'archive_incomplete'):
+        return result
+    def eta(count, pace):
+        if not pace:
+            return say('dashboard.measuring')
+        seconds = count * pace
+        if seconds < 60:
+            return say('dashboard.under_a_minute')
+        if seconds < 3600:
+            return f'~{round(seconds / 60)} min'
+        if seconds < 36 * 3600:
+            return f'~{round(seconds / 3600)} hr'
+        return '~' + span(seconds)
+    checks = work['list_checks' if list_only else 'file_checks']
+    if checks:
+        result.update(check=say('dashboard.series_to_check', count=display(checks)), check_time=eta(checks, work['check_pace']))
+    waiting = work['saves']
+    if waiting and not list_only:
+        from .estimate import EPISODE_BYTES
+        size = waiting * EPISODE_BYTES
+        free = estimate.get('free_bytes')
+        label = say('dashboard.episode_to_save', count=1) if waiting == 1 else say('dashboard.episodes_to_save', count=display(waiting))
+        result.update(save=label, save_time=eta(waiting, work['save_pace']), space='~' + room(size),
+                      short=type(free) is int and free < size and not to_cloud(state))
+    return result
 
 
 def _list_names():

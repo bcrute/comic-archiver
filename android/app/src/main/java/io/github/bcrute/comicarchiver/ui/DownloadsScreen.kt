@@ -1,5 +1,6 @@
 package io.github.bcrute.comicarchiver.ui
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.bcrute.comicarchiver.controller.CardWork
 import io.github.bcrute.comicarchiver.worker.DownloadNotificationAccess
 import io.github.bcrute.comicarchiver.words.say
 
@@ -130,8 +133,19 @@ fun DownloadsScreen(
                     say("downloads.allow_download_notifications") else say("downloads.notification_settings"))
             }
         }
+        val context = LocalContext.current
+        remember(context) { installedVersionLine(context) }?.let {
+            Text(it, Modifier.testTag("installed-version"),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
+
+/** "Version 1.2.3" for the foot of the screen, or null where the system cannot name the installed version. */
+@Suppress("DEPRECATION")
+private fun installedVersionLine(context: Context): String? = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+}.getOrNull()?.takeIf(String::isNotBlank)?.let { say("about.version", "name" to it) }
 
 /** The desktop's card palettes, light and dark: the card takes the color of what its site is doing. */
 internal data class CardColors(val surface: Color, val shade: Color, val accent: Color, val text: Color, val buttonText: Color)
@@ -183,7 +197,7 @@ private fun SiteCardView(
                 Text(card.saved, style = MaterialTheme.typography.displayMedium, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
                 Text(say("window.episodes_saved"), style = MaterialTheme.typography.titleMedium)
             }
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (card.work != null) RemainingWork(card.work, soft) else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Estimate(say("window.est_time_left"), card.timeLeft, soft, Modifier.weight(1f))
                 Box(Modifier.width(1.dp).fillMaxHeight().background(rule))
                 Estimate(say("window.est_space_needed"), card.space, soft, Modifier.weight(1f))
@@ -244,11 +258,14 @@ private fun SiteCardView(
                 modifier = Modifier.testTag("card-message-${card.site}").semantics { liveRegion = LiveRegionMode.Polite })
             var menu by remember(card.site) { mutableStateOf(false) }
             Box {
-                TextButton(onClick = { menu = true }, enabled = card.selectionEnabled,
-                    colors = ButtonDefaults.textButtonColors(contentColor = c.text),
+                // Drawn as the speed's menu is, outline and arrow: as bare bold text nothing said it could be pressed.
+                OutlinedButton(onClick = { menu = true }, enabled = card.selectionEnabled, shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, rule), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.text),
                     modifier = Modifier.testTag("card-types-${card.site}")
                         .semantics { contentDescription = say("window.download_choices_for", "name" to card.name) }) {
-                    Text(card.selection, fontWeight = FontWeight.Bold)
+                    Text(card.selection, Modifier.weight(1f, fill = false), fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = null,
+                        modifier = Modifier.testTag("card-types-arrow-${card.site}"))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     for ((key, label) in listOf("files" to say("window.episode_files"), "list" to say("window.episode_list_only"),
@@ -277,7 +294,26 @@ private fun SiteCardView(
                     }
                 }
             }
-            if (card.listOnly) Text(say("dashboard.episode_list_duration"), style = MaterialTheme.typography.bodySmall)
+            // Which series Start will take, and the way to change it, in view before Start is pressed: the same
+            // action as "Choose comics in Library" in the menu above, which a first look does not find.
+            if (card.chosen.isNotBlank()) Column(Modifier.testTag("card-chosen-${card.site}"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Laid out as the speed above is: what is set on the left, the outlined control that changes it on the right.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(card.chosen, Modifier.weight(1f), color = c.text)
+                    OutlinedButton(onClick = { onListAction(card.site, "choose") },
+                        enabled = card.selectionEnabled && card.hasEpisodes, shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, rule), colors = ButtonDefaults.outlinedButtonColors(contentColor = c.text),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("card-choose-${card.site}")
+                            .semantics { contentDescription = say("window.choose_series_for", "name" to card.name) }) {
+                        Text(say("window.choose_series"), maxLines = 1)
+                    }
+                }
+                if (card.selectionNote.isNotBlank()) Text(card.selectionNote, style = MaterialTheme.typography.bodySmall, color = c.text)
+                else if (!card.hasEpisodes) Text(say("window.nothing_is_listed_yet_to_choose"),
+                    style = MaterialTheme.typography.bodySmall, color = c.text)
+            }
+            if (card.listOnly && card.selectionNote.isBlank()) Text(say("dashboard.episode_list_duration"), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
@@ -299,6 +335,31 @@ private fun SiteCardView(
                 ) { Text(say("app.sign_out"), maxLines = 1) }
             }
         }
+    }
+}
+
+@Composable
+private fun RemainingWork(work: CardWork, soft: Color) {
+    if (work.check.isEmpty() && work.save.isEmpty()) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(say("dashboard.remaining_work"), color = soft, style = MaterialTheme.typography.labelMedium)
+            Text(say("dashboard.estimated_time"), color = soft, style = MaterialTheme.typography.labelMedium)
+        }
+        for ((label, value) in listOf(work.check to work.checkTime, work.save to work.saveTime)) {
+            if (label.isNotEmpty()) Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(value, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (work.space.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp).semantics(mergeDescendants = true) {},
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(say("dashboard.queue_space"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(work.space, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (work.short) Text(say("dashboard.queue_may_not_fit"), color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.labelMedium)
     }
 }
 

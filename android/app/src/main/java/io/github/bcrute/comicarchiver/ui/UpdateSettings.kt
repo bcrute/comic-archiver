@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.chaquo.python.Python
+import io.github.bcrute.comicarchiver.words.say
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -56,7 +57,7 @@ class UpdateSettings internal constructor(
         private set
     var available by mutableStateOf(false)
         private set
-    var message by mutableStateOf("Automatic update checks are off. Check manually whenever you choose.")
+    var message by mutableStateOf(say("updates.automatic_update_checks_are_off"))
         private set
     private val path get() = File(context.filesDir, "updates.json").absolutePath
 
@@ -80,7 +81,7 @@ class UpdateSettings internal constructor(
         scope.launch {
             try { work() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { message = "Could not check or save update settings. Try again when connected." }
+            catch (_: Exception) { message = say("updates.could_not_check_or_save_update") }
             finally { busy = false }
         }
     }
@@ -93,10 +94,10 @@ class UpdateSettings internal constructor(
         }
         available = result.optString("status") == "available"
         message = when (result.optString("status")) {
-            "available" -> "Comic Archiver ${result.getString("latest")} is available."
-            "current" -> "You have the latest version."
-            "disabled" -> "Automatic update checks are off. Check manually whenever you choose."
-            else -> "Could not check for updates. Try again when connected."
+            "available" -> say("updates.comic_archiver_is_available", "latest" to result.getString("latest"))
+            "current" -> say("updates.you_have_the_latest_version")
+            "disabled" -> say("updates.automatic_update_checks_are_off")
+            else -> say("updates.could_not_check_for_updates")
         }
     }
 }
@@ -120,20 +121,20 @@ fun UpdateControls(settings: UpdateSettings, manual: Boolean) {
     val browser = LocalUriHandler.current
     var failed by remember { mutableStateOf(false) }
     if (manual || settings.available) Column(Modifier.padding(16.dp)) {
-        Text(if (settings.busy) "Checking for updates…" else settings.message)
+        Text(if (settings.busy) say("updates.checking_for_updates") else settings.message)
         if (manual) {
             Row(Modifier.fillMaxWidth().toggleable(value = settings.automatic,
                 enabled = !settings.busy, role = Role.Checkbox, onValueChange = settings::chooseAutomatic)) {
                 Checkbox(checked = settings.automatic, onCheckedChange = null, enabled = !settings.busy)
-                Text("Check automatically once a day")
+                Text(say("updates.check_automatically_once_a_day"))
             }
-            Text("Checks contact comicarchiver.com. No account or library information is sent.")
-            TextButton(onClick = settings::check, enabled = !settings.busy) { Text("Check for updates") }
+            Text(say("updates.checks_contact_comicarchiver_com"))
+            TextButton(onClick = settings::check, enabled = !settings.busy) { Text(say("updates.check_for_updates")) }
         }
         if (settings.available) TextButton(onClick = {
             failed = try { browser.openUri("https://comicarchiver.com/download.html"); false }
                      catch (_: Exception) { true }
-        }) { Text("Get the update") }
-        if (failed) Text("Could not open the download page. Try again.")
+        }) { Text(say("updates.get_the_update")) }
+        if (failed) Text(say("updates.could_not_open_the_download_page"))
     }
 }

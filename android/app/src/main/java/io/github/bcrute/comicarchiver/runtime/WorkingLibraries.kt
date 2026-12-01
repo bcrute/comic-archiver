@@ -256,6 +256,8 @@ internal class WorkingLibraries(private val app: App, private val scope: Corouti
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (operation == generation) {
                         pending = choices?.pending
+                        // The newly displayed choices can be used immediately.
+                        running = null
                         _state.value = _state.value.copy(phase = if (pending != null) {
                             if (failed) WorkingLibraryPhase.FAILED else WorkingLibraryPhase.HELD
                         } else if (failed) WorkingLibraryPhase.FAILED else WorkingLibraryPhase.IDLE,

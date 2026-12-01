@@ -494,6 +494,9 @@ class SiteCard:
         menu.aboutToShow.connect(update_download_menu)
         self.selection.setMenu(menu)
         box.addWidget(self.selection)
+        self.paid_scope = kit.label()
+        box.addWidget(self.paid_scope)
+        self.paid_scope.hide()
         self.list_note = kit.label(say('dashboard.episode_list_duration'))
         box.addWidget(self.list_note)
         self.list_note.hide()
@@ -540,7 +543,34 @@ class SiteCard:
             widget.style().polish(widget)
             widget.update()
 
-    def _fields(self, rows):
+    def _work_grid(self):
+        panel = self.kit.w.QWidget()
+        grid = self.kit.w.QGridLayout(panel)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        grid.setColumnStretch(0, 1)
+        labels = {}
+        headings = {'remaining_work': say('dashboard.remaining_work'), 'estimated_time': say('dashboard.estimated_time'),
+                    'estimated_space': say('dashboard.estimated_space')}
+        for i, keys in enumerate((tuple(headings),
+                                  ('check', 'check_time'), ('save', 'save_time', 'space'))):
+            for j, key in enumerate(keys):
+                label = self.kit.label(headings.get(key, ''),
+                                       'estimateLabel' if i == 0 else 'fieldValue', wrap=True)
+                if j:
+                    label.setAlignment(self.kit.q.QtCore.Qt.AlignmentFlag.AlignRight |
+                                       self.kit.q.QtCore.Qt.AlignmentFlag.AlignVCenter)
+                grid.addWidget(label, i, j)
+                labels[key] = label
+        labels['short'] = self.kit.label(say('dashboard.queue_may_not_fit'), 'fieldValue')
+        tone(labels['short'], 'tone', 'warning')
+        grid.addWidget(labels['short'], 3, 0, 1, 3)
+        self.fields.addWidget(panel, 2, 0, 2, 3)
+        self.work_labels = labels
+        return panel
+
+    def _fields(self, rows, work=None):
         paper = tuple(row['name'] for row in rows) == dashboard_model.DASHBOARD_FIELDS
         if [name.property('fieldKey') for name, _ in self.cells] != [row['name'] for row in rows]:
             for name, value in self.cells:
@@ -632,6 +662,24 @@ class SiteCard:
                 self.fields.addWidget(between, 2, 1, 2, 1)
                 self.rules.append(between)
                 placed(between)
+                self.legacy_estimates = (*parts[say('dashboard.time_left')], *parts[say('dashboard.space')], between)
+                self.work_panel = self._work_grid()
+                self.rules.append(self.work_panel)
+        if paper:
+            for widget in self.legacy_estimates:
+                widget.setVisible(work is None)
+            self.work_panel.setVisible(bool(work))
+            if work:
+                for key, label in self.work_labels.items():
+                    if key in ('remaining_work', 'estimated_time'):
+                        continue
+                    if key == 'estimated_space':
+                        label.setVisible(bool(work.get('space')))
+                    elif key == 'short':
+                        label.setVisible(bool(work.get(key)))
+                    else:
+                        label.setText(work.get(key, ''))
+                        label.setVisible(bool(work.get(key)))
         for (name, value), hint, row in zip(self.cells, self.hints, rows, strict=True):
             if row['name'] != say('dashboard.speed'):
                 text = row['value']
@@ -715,7 +763,12 @@ class SiteCard:
         from .window_style import card_colours
         text, tip = dashboard_model.download_choice(s.account if s is not None else None)
         list_mode = self.pages.episode_list_only(self.key)
-        set_visible(self.list_note, bool(list_mode))
+        scope = note = ''
+        if s is not None and v and v['signout_visible']:
+            scope, note = dashboard_model.paid_series_choice(s.status, s.account, (s.status or {}).get('series_bulk', 'on'), list_mode)
+        self.paid_scope.setText('\n'.join(part for part in (scope, note) if part))
+        set_visible(self.paid_scope, bool(scope))
+        set_visible(self.list_note, bool(list_mode and not note))
         if list_mode:
             text, tip = say('window.download_value', value=say('window.episode_list_only')), say('window.start_fetches_titles_and_availability_for')
         self.selection.setText(text)
@@ -757,7 +810,7 @@ class SiteCard:
         self.pill.setText(dashboard_model.pill(summary['state']))
         tone(self.pill, 'tone', summary['tone'])
         tone(self.widget, 'tone', 'warning' if summary['tone'] == 'warning' else 'status')
-        self._fields(summary['rows'])
+        self._fields(summary['rows'], dashboard_model.card_work(s, list_mode))
         if v['speed_visible'] and s.account is not None:
             choose(self.speed, v['speed'])
         else:
@@ -819,6 +872,8 @@ class Dashboard:
         notes.setSpacing(16)
         notes.addWidget(estimate_note)
         notes.addWidget(kit.label(FOOTER, 'muted'))
+        self.version = kit.label(say('about.version', name=license_texts.version()), 'muted')
+        notes.addWidget(self.version)
         column.addLayout(notes)
         column.addStretch(1)
         self.widget = kit.scroll(content)
@@ -1241,14 +1296,14 @@ class Settings:
         box.addWidget(kit.label(say('window.comic_archiver', value=license_texts.version()), 'strong'))
         from . import updates
         from .app_runtime import state_dir
-        self.update_automatic = kit.w.QCheckBox('Automatic update checks')
+        self.update_automatic = kit.w.QCheckBox(say('updates.check_automatically_once_a_day'))
         self.update_automatic.setChecked(updates.automatic(state_dir() / 'updates.json'))
         self.update_automatic.toggled.connect(pages.set_update_automatic)
         box.addWidget(self.update_automatic)
-        box.addWidget(kit.label('When enabled, checks once a day at comicarchiver.com. No account or library information is sent.', 'muted'))
-        self.update_status = kit.label('Automatic update checks are off. Check manually whenever you choose.', 'muted')
+        box.addWidget(kit.label(say('updates.checks_contact_comicarchiver_com'), 'muted'))
+        self.update_status = kit.label(say('updates.automatic_update_checks_are_off'), 'muted')
         box.addWidget(self.update_status)
-        self.update_check = kit.button('Check for updates', lambda: pages.check_updates(True), 'secondary')
+        self.update_check = kit.button(say('updates.check_for_updates'), lambda: pages.check_updates(True), 'secondary')
         box.addWidget(kit.row(self.update_check))
         box.addWidget(kit.label(ABOUT, 'muted'))
         self.license_choice = kit.combo([(path, name) for name, path in license_texts.texts()], self._license)
@@ -1520,10 +1575,15 @@ class Pages:
         column.setSpacing(0)
         self.header = Header(kit, self)
         column.addWidget(self.header.widget)
-        self.update_notice = kit.label('')
-        self.update_notice.setVisible(False)
-        self.update_download = kit.button('Get the update', lambda: shell.open_url('https://comicarchiver.com/download.html'), 'secondary')
-        self.update_banner = kit.row(self.update_notice, self.update_download)
+        # A newer version: one line across the window, starting where the header and the pages start.
+        self.update_notice = kit.label('', wrap=False)
+        self.update_download = kit.button(say('updates.get_the_update'),
+                                          lambda: shell.open_url('https://comicarchiver.com/download.html'), 'secondary')
+        edges = self.header.widget.layout().contentsMargins()
+        self.update_banner, bar = kit.frame('updateBar', vertical=False, margins=(edges.left(), 8, edges.right(), 8), spacing=14)
+        bar.addWidget(self.update_notice)
+        bar.addWidget(self.update_download)
+        bar.addStretch(1)
         self.update_banner.setVisible(False)
         column.addWidget(self.update_banner)
         self.update_busy = False
@@ -1543,7 +1603,7 @@ class Pages:
                 self.settings.update_automatic.blockSignals(True)
                 self.settings.update_automatic.setChecked(updates.automatic(state_dir() / 'updates.json'))
                 self.settings.update_automatic.blockSignals(False)
-                self.settings.update_status.setText('Could not save the update setting. Try again.')
+                self.settings.update_status.setText(say('updates.could_not_save_the_update_setting'))
             else:
                 self.check_updates()
         self.shell.run(lambda: updates.set_automatic(state_dir() / 'updates.json', enabled), done)
@@ -1555,7 +1615,7 @@ class Pages:
             return
         self.update_busy = True
         self.settings.update_check.setEnabled(False)
-        self.settings.update_status.setText('Checking for updates…')
+        self.settings.update_status.setText(say('updates.checking_for_updates'))
 
         def done(value, error):
             self.update_busy = False
@@ -1563,11 +1623,10 @@ class Pages:
             status = value.get('status') if value else 'unavailable'
             available = status == 'available'
             self.update_banner.setVisible(available)
-            self.update_notice.setVisible(available)
-            message = (f"Comic Archiver {value['latest']} is available." if available else
-                       'Automatic update checks are off. Check manually whenever you choose.' if status == 'disabled' else
-                       'You have the latest version.' if status == 'current' else
-                       'Could not check for updates. Try again when connected.')
+            message = (say('updates.comic_archiver_is_available', latest=value['latest']) if available else
+                       say('updates.automatic_update_checks_are_off') if status == 'disabled' else
+                       say('updates.you_have_the_latest_version') if status == 'current' else
+                       say('updates.could_not_check_for_updates'))
             self.update_notice.setText(message)
             self.settings.update_status.setText(message)
         self.shell.run(lambda: updates.check(license_texts.version(), state_dir() / 'updates.json', force), done)
@@ -2062,7 +2121,7 @@ class Pages:
 
     def open_download_choices(self, key):
         """Episode types and extras; individual comics are selected on Library."""
-        from .download_selection import HELP, LABELS, TYPES
+        from .download_selection import DEFAULT_THOROUGH, HELP, LABELS, THOROUGH, TYPES
         state = self.of(key)
         if state.busy:
             return
@@ -2084,6 +2143,7 @@ class Pages:
         if chosen is None:
             chosen = dict.fromkeys(TYPES, False)
         checks = {}
+        ownership = None
         for kind in TYPES:
             check = self.q.QtWidgets.QCheckBox(LABELS[kind])
             check.setObjectName('downloadType_' + kind)
@@ -2097,6 +2157,18 @@ class Pages:
                                       self.q.QtWidgets.QSizePolicy.Policy.Minimum)
             body.addWidget(description)
             checks[kind] = check
+            if kind == 'bought' and key == 'tapas':
+                ownership = self.q.QtWidgets.QWidget()
+                detail = self.q.QtWidgets.QVBoxLayout(ownership)
+                detail.setContentsMargins(24, 0, 0, 0)
+                thorough = self.q.QtWidgets.QCheckBox(say('settings.thorough_ownership'))
+                thorough.setObjectName('thoroughOwnership')
+                thorough.setChecked(chosen.get(THOROUGH, DEFAULT_THOROUGH))
+                detail.addWidget(thorough)
+                help_text = self.kit.label(say('settings.thorough_ownership_help'), 'muted')
+                help_text.setWordWrap(True)
+                detail.addWidget(help_text)
+                body.addWidget(ownership)
         note = self.q.QtWidgets.QLabel(say('settings.already_saved_files_are_kept_choices'))
         note.setWordWrap(True)
         note.setSizePolicy(self.q.QtWidgets.QSizePolicy.Policy.Preferred,
@@ -2131,6 +2203,8 @@ class Pages:
         save = buttons.button(self.q.QtWidgets.QDialogButtonBox.StandardButton.Save)
         def changed():
             save.setEnabled(any(check.isChecked() for check in checks.values()))
+            if ownership is not None:
+                ownership.setVisible([kind for kind, check in checks.items() if check.isChecked()] == ['bought'])
         for check in checks.values():
             check.toggled.connect(changed)
         changed()
@@ -2149,7 +2223,10 @@ class Pages:
         height += margins.top() + margins.bottom() + box.spacing()
         dialog.resize(width, min(height, dialog.screen().availableGeometry().height() - 80))
         if dialog.exec() == self.q.QtWidgets.QDialog.DialogCode.Accepted:
-            self.download_types({kind: check.isChecked() for kind, check in (*checks.items(), *extra_checks.items())}, key)
+            values = {kind: check.isChecked() for kind, check in (*checks.items(), *extra_checks.items())}
+            if ownership is not None and thorough.isChecked() != chosen.get(THOROUGH, DEFAULT_THOROUGH):
+                values[THOROUGH] = thorough.isChecked()
+            self.download_types(values, key)
         dialog.deleteLater()
 
     def download_types(self, value, key):

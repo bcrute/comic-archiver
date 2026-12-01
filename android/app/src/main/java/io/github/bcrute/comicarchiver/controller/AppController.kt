@@ -50,6 +50,8 @@ interface AppController {
     fun listPreference(site: String, action: String) {}
     fun chooseComics(chosen: Boolean, site: String? = null, seriesId: String? = null, episodeId: String? = null) {}
     fun loadCatalog(query: CatalogQuery, refresh: Boolean = false)
+    /** Read the saved files of the series in this folder: from the first, or with [more] the ones after those read. */
+    fun loadSeriesFiles(folder: String, more: Boolean = false) {}
     fun openSavedFile(id: String)
     fun setTheme(value: AppTheme)
     fun refreshCloud()

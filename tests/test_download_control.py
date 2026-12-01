@@ -433,6 +433,132 @@ class Controller(unittest.TestCase):
         self.tick()
         self.assertEqual(self.status()['lists']['since_start'], 1)
 
+    def test_with_free_switched_off_a_round_reads_and_counts_four_lists_and_free_brings_the_fifth_back(self):
+        from comic_archive import download_selection
+
+        def types(**changed):
+            with Inventory(self.library) as inventory:
+                download_selection.save(inventory.db, dict.fromkeys(download_selection.TYPES, True) | changed)
+
+        types(free=False)
+        self.go()
+        # read_lists holds each request to its list: after Recent comes Wait Until Free, not Free Episodes.
+        self.read_lists(['subscribed', 'updated', 'recent'])
+        self.tick()
+        lists = self.status()['lists']
+        self.assertEqual((lists['checked'], lists['total'], lists['current']), (3, 4, 'wait_until_free'))
+        self.read_lists(['wait_until_free'])
+        self.assertIsNone(self.lists()['free_episodes']['read_at'])
+        # Switched on before the next step is chosen: the list left out is read after all.
+        types()
+        self.read_lists(['free_episodes', 'public_catalog'])
+        self.tick()
+        lists = self.status()['lists']
+        self.assertEqual((lists['checked'], lists['total'], 'current' in lists), (6, 6, False))
+        # Switched off again, the list it read is no longer one of the round's.
+        types(free=False)
+        lists = self.status()['lists']
+        self.assertEqual((lists['checked'], lists['total'], 'current' in lists), (4, 4, False))
+        # With Limited unlocks off as well, neither is Wait Until Free; Limited unlocks off alone leaves all five.
+        types(free=False, limited=False)
+        self.assertEqual(self.status()['lists']['total'], 3)
+        types(limited=False)
+        self.assertEqual(self.status()['lists']['total'], 6)
+
+    def test_with_free_and_limited_unlocks_off_a_round_reads_three_lists(self):
+        from comic_archive import download_selection
+        with Inventory(self.library) as inventory:
+            download_selection.save(inventory.db, dict.fromkeys(download_selection.TYPES, True) | {'free': False, 'limited': False})
+        self.go()
+        self.read_lists(['subscribed', 'updated', 'recent'])
+        self.tick()
+        lists = self.status()['lists']
+        self.assertEqual((lists['checked'], lists['total'], 'current' in lists), (3, 3, False))
+        self.assertEqual([self.lists()[name]['read_at'] for name in ('free_episodes', 'wait_until_free')], [None, None])
+
+    def only_paid(self, **options):
+        from comic_archive import download_selection
+        with Inventory(self.library) as inventory:
+            download_selection.save(inventory.db, dict.fromkeys(download_selection.TYPES, False) | {'bought': True} | options)
+
+    def purchase_history(self, status, **more):
+        """The purchase history as a step of this round left it."""
+        from comic_archive import purchase_history
+        with Inventory(self.library) as inventory:
+            purchase_history.save(inventory, {'version': 1, 'binding': 'a' * 64, 'round': self.state()['round_started_at'],
+                                              'status': status, 'pages': 1, 'discovered': 0, 'unresolved': 0,
+                                              'cursor': None, **more})
+
+    def test_with_only_paid_chosen_a_round_reads_no_list_and_begins_with_the_purchase_history(self):
+        checked = counted(refresh={'series_checks_completed': 1, 'successful_series_checks': 1})
+        self.only_paid(thorough_ownership=False)
+        dc.start(self.session, self.library, list_only=True)
+        # The first step checks series, and carries the round its purchase history is read for.
+        _, request = self.published()
+        self.assertEqual(request['operation'], 'sync')
+        self.assertIs(request['args'].get('refresh_lists'), False)
+        self.assertNotIn('categories', request['args'])
+        self.assertEqual(request['args']['history_round'], self.state()['round_started_at'])
+        self.assertEqual(self.state()['stage'], 'series')
+        lists = dc.status(self.session, self.library)['lists']
+        self.assertEqual((lists['checked'], lists['total'], 'current' in lists), (0, 0, False))
+        # Begun, with pages left: the round stays with its series.
+        self.purchase_history('pending')
+        self.ok(checked)
+        self.assertIs(self.published()[1]['args'].get('refresh_lists'), False)
+        # Read through, and nothing left to check: the list is ready, and no list was read for it.
+        self.purchase_history('checked')
+        self.ok(checked)
+        self.tick()
+        self.assertEqual((self.state()['status'], self.state()['stage']), ('stopped', 'archive'))
+        self.assertEqual({row['read_at'] for row in self.lists().values()}, {None})
+
+    def test_with_only_paid_chosen_go_begins_with_the_purchase_history(self):
+        self.only_paid(thorough_ownership=False)
+        self.go()
+        _, request = self.published()
+        self.assertEqual((request['operation'], request['args'].get('refresh_lists')), ('sync', False))
+        self.assertEqual(request['args']['history_round'], self.state()['round_started_at'])
+
+    def test_with_only_paid_chosen_and_no_series_chosen_go_reads_no_purchase_history(self):
+        from comic_archive import comic_selection
+        self.only_paid(thorough_ownership=False)
+        with Inventory(self.library) as inventory:
+            comic_selection.change(inventory.db, False)
+        self.go()
+        self.assertEqual(self.published()[1]['operation'], 'audit_account')
+
+    def test_a_purchase_history_that_ended_unread_sends_the_round_to_the_readers_own_lists(self):
+        self.only_paid(thorough_ownership=False)
+        dc.start(self.session, self.library, list_only=True)
+        self.assertIs(self.published()[1]['args'].get('refresh_lists'), False)
+        self.purchase_history('partial', code='history_continuation_unverified')
+        self.ok(counted(refresh={'series_checks_completed': 1, 'successful_series_checks': 1}))
+        self.read_lists(['subscribed', 'updated', 'recent'])
+        self.tick()
+        lists = dc.status(self.session, self.library)['lists']
+        self.assertEqual((lists['checked'], lists['total'], 'current' in lists), (3, 3, False))
+        self.assertEqual([self.lists()[name]['read_at'] for name in ('free_episodes', 'wait_until_free')], [None, None])
+
+    def only_the_unlocked_list_is_read(self, name):
+        (self.session / 'site').write_text(name + '\n')
+        self.only_paid()
+        self.go()
+        # The Unlocked list names the purchases here: no purchase history is asked for, and no other list is read.
+        self.assertNotIn('history_round', self.published()[1]['args'])
+        self.read_lists(['unlocked'])
+        self.tick()
+        lists = dc.status(self.session, self.library)['lists']
+        self.assertEqual((lists['checked'], lists['total'], 'current' in lists), (1, 1, False))
+        self.assertEqual({row['read_at'] for category, row in self.lists().items() if category != 'unlocked'}, {None})
+        self.assertNotEqual(self.state()['stage'], 'lists')
+
+    def test_with_only_paid_chosen_webtoon_reads_its_unlocked_list_alone(self):
+        self.only_the_unlocked_list_is_read('webtoon')
+
+    def test_with_only_paid_chosen_tappytoon_reads_its_unlocked_list_alone(self):
+        self.only_the_unlocked_list_is_read('tappytoon')
+
     def test_get_list_does_not_replace_an_active_download(self):
         task, _ = self.downloading()
         with self.assertRaises(dc.LibraryBusy):
@@ -511,6 +637,52 @@ class ControllerTests(Controller):
         self.assertGreater(self.status()['retry']['seconds'], 7100)
         self.later(7200)
         self.assertEqual(self.published()[1]['args']['history_retry'], retry)
+
+    def test_thorough_paid_only_round_keeps_history_and_reads_three_tapas_lists(self):
+        from comic_archive import download_selection
+        with Inventory(self.library) as inventory:
+            download_selection.save(inventory.db, dict(bought=True, free=False, limited=False,
+                                                       unclassified=False))
+        dc.start(self.session, self.library, list_only=True)
+        for category in ('subscribed', 'updated', 'recent'):
+            _, task = self.published()
+            self.assertEqual(task['args']['categories'], [category])
+            self.assertEqual(task['args']['history_round'], self.state()['round_started_at'])
+            self.assertTrue(task['args']['scan_only'])
+            self.ok(counted(refresh={'reading_lists': [{'category': category, 'complete': True,
+                                                        'observed_series_count': 0}]}))
+        self.tick()
+        self.assertEqual(self.requests(), [])
+        self.assertEqual({key for key, row in self.lists().items() if row['read_at']},
+                         {'subscribed', 'updated', 'recent'})
+
+    def check_empty_unlocked_list(self, name):
+        (self.session / 'site').write_text(name + '\n')
+        self.only_paid()
+        for complete in (False, True):
+            with self.subTest(site=name, complete=complete):
+                self.later()
+                dc.start(self.session, self.library, list_only=True)
+                _, request = self.published()
+                self.assertEqual(request['operation'], 'sync')
+                self.assertTrue(request['args']['scan_only'])
+                self.assertEqual(request['args']['categories'], ['unlocked'])
+                self.assertNotIn('history_round', request['args'])
+                self.ok(counted(refresh={'reading_lists': [{'category': 'unlocked', 'complete': complete,
+                                                            'observed_series_count': 0}]}))
+                self.tick()
+                account = dc.status(self.session, self.library)
+                self.assertTrue(account['episode_list_ready'])
+                self.assertEqual(account['episode_list_partial'], not complete)
+                self.assertEqual(account['status'], 'stopped')
+                self.assertEqual(self.requests(), [])
+                self.assertEqual({row['category'] for row in self.lists().values() if row['read_at']}, {'unlocked'})
+
+    def test_webtoon_empty_partial_unlocked_list_is_retried_and_can_finish_empty(self):
+        self.check_empty_unlocked_list('webtoon')
+
+    def test_tappytoon_empty_partial_unlocked_list_is_retried_and_can_finish_empty(self):
+        self.check_empty_unlocked_list('tappytoon')
 
     def test_speed_change_keeps_an_unpaced_list_request_running(self):
         self.go()

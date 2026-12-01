@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
@@ -315,6 +317,8 @@ class RenderedScreensTest {
 
     @Test fun aCardsEpisodeTypesAreChosenFromTheCardAndTheSignInPageTakesTheTabOnlyWhileOpen() {
         show()
+        // The menu is drawn as one: an arrow beside its words, as the speed's has.
+        compose.onNodeWithTag("card-types-arrow-tapas", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("card-types-tapas").performScrollTo().performClick()
         compose.onNodeWithText("Download settings…").performClick()
         compose.onNodeWithText("Download choices for Tapas").assertIsDisplayed()
@@ -331,6 +335,50 @@ class RenderedScreensTest {
         compose.onNodeWithTag("site-card-tapas").assertDoesNotExist()
         compose.onNodeWithText("Opening the Tapas sign-in page…").assertIsDisplayed()
         assertEquals(0, controller.goCalls)
+    }
+
+    @Test fun thoroughOwnershipIsOfferedOnlyWhenPaidIsTheOnlyTypeSelected() {
+        val labels = listOf("bought" to "Paid / unlocked", "free" to "Free",
+            "limited" to "Limited unlocks", "unclassified" to "Unknown type")
+        controller.state.value = controller.state.value.copy(settings = controller.state.value.settings!!.copy(
+            downloadTypes = labels.map { (key, label) -> DownloadTypeChoice(key, label, "", key == "bought") },
+            thoroughOwnership = false))
+        show()
+        compose.onNodeWithTag("card-types-tapas").performScrollTo().performClick()
+        compose.onNodeWithText("Download settings…").performClick()
+        val thorough = compose.onNodeWithContentDescription("Thorough ownership check")
+        thorough.assertIsOff().performScrollTo().performClick()
+        labels.drop(1).forEach { (_, label) ->
+            compose.onNodeWithContentDescription(label).performScrollTo().performClick()
+            thorough.assertDoesNotExist()
+            compose.onNodeWithContentDescription(label).performScrollTo().performClick()
+            thorough.assertIsOn()
+        }
+        compose.onNodeWithText("Save choices").performClick()
+        assertEquals(labels.associate { it.first to (it.first == "bought") } + ("thorough_ownership" to true),
+            controller.typeChanges.single())
+    }
+
+    @Test fun narrowingTapasToPaidShowsTheRecommendedCheckAndCanSaveAnOptOut() {
+        val labels = mapOf("bought" to "Paid / unlocked", "free" to "Free",
+            "limited" to "Limited unlocks", "unclassified" to "Unknown type")
+        controller.state.value = controller.state.value.copy(settings = controller.state.value.settings!!.copy(
+            downloadTypes = labels.map { (key, label) -> DownloadTypeChoice(key, label, "", true) },
+            thoroughOwnership = true))
+        show()
+        compose.onNodeWithTag("card-types-tapas").performScrollTo().performClick()
+        compose.onNodeWithText("Download settings…").performClick()
+        val thorough = compose.onNodeWithContentDescription("Thorough ownership check")
+        thorough.assertDoesNotExist()
+        labels.filterKeys { it != "bought" }.values.forEach { label ->
+            compose.onNodeWithContentDescription(label).performScrollTo().performClick()
+        }
+        thorough.assertIsOn()
+        compose.onNodeWithText("Tapas purchase history can miss permanent unlocks", substring = true).assertExists()
+        thorough.performScrollTo().performClick()
+        compose.onNodeWithText("Save choices").performClick()
+        assertEquals(labels.keys.associateWith { it == "bought" } + ("thorough_ownership" to false),
+            controller.typeChanges.single())
     }
 
     @Test fun tappytoonDownloadMenuSavesEveryValidTypeCombinationAndRejectsEmpty() {
@@ -356,7 +404,7 @@ class RenderedScreensTest {
                 compose.onNodeWithText("Cancel").performClick()
                 assertTrue(controller.typeChanges.isEmpty())
             } else {
-                compose.onNodeWithText("Save choices").performScrollTo().performClick()
+                compose.onNodeWithText("Save choices").assertIsDisplayed().performClick()
                 assertEquals(mask, controller.typeChanges.size)
                 assertEquals(choices, controller.typeChanges.last())
                 previous = choices
@@ -411,6 +459,56 @@ class RenderedScreensTest {
         assertEquals(0, controller.goCalls)
     }
 
+    @Test fun aCardSaysWhichSeriesAreChosenAndItsChooseSeriesButtonOpensThatSitesEpisodes() {
+        val listed = SiteCard("tappytoon", "Tappytoon", "", "", "", "", emptyList(), hasEpisodes = true, hasList = true,
+            bulk = "on", chosen = "Chosen to download: all 2 series in your lists")
+        val unlisted = SiteCard("tapas", "Tapas", "", "", "", "", emptyList(), chosen = "Chosen to download: everything in your lists")
+        controller.state.value = controller.state.value.copy(
+            sites = listOf(SiteChoice("tapas", "Tapas", true), SiteChoice("tappytoon", "Tappytoon", true)),
+            siteCards = listOf(unlisted, listed), episodes = mapOf(
+                "tappytoon" to EpisodeList(listOf(EpisodeRow("42", "Chosen comic", "1 saved · 2 listed", "CBZ", "Mixed", true)), loaded = true)))
+        show()
+        // Nothing listed yet: the card says so, says how to get a list, and its button waits for one.
+        compose.onNodeWithTag("card-choose-tapas").performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasTestTag("card-chosen-tapas") and hasAnyDescendant(hasText("Chosen to download: everything in your lists")) and
+            hasAnyDescendant(hasText("Nothing is listed yet.", substring = true))).assertExists()
+        compose.onNode(hasTestTag("card-chosen-tappytoon") and
+            hasAnyDescendant(hasText("Chosen to download: all 2 series in your lists"))).assertExists()
+        compose.onNode(hasTestTag("card-chosen-tappytoon") and
+            hasAnyDescendant(hasText("Nothing is listed yet.", substring = true))).assertDoesNotExist()
+        // A card with nothing to say of it (signed out, or never read) shows neither the line nor the button.
+        compose.runOnIdle { controller.state.value = controller.state.value.copy(siteCards = listOf(unlisted.copy(chosen = ""), listed)) }
+        compose.onNodeWithTag("card-chosen-tapas").assertDoesNotExist()
+        compose.onNodeWithTag("card-choose-tapas").assertDoesNotExist()
+        // The button is the menu's "Choose comics in Library" in view: that site's series with their boxes, nothing started.
+        compose.onNode(hasTestTag("card-choose-tappytoon") and hasContentDescription("Choose series for Tappytoon"))
+            .performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("nav-library").assertIsSelected()
+        compose.onNodeWithText("Choose what to download").assertIsDisplayed()
+        compose.onNodeWithTag("select-episodes-tappytoon/42").assertIsOn()
+        assertEquals(emptyList<Pair<String, String>>(), controller.listChanges)
+        assertEquals(0, controller.goCalls)
+    }
+
+    @Test fun choosingAnotherSitesCardReplacesTheRestoredEpisodeTree() {
+        val providers = listOf("webtoon", "tappytoon")
+        controller.state.value = controller.state.value.copy(
+            sites = providers.map { SiteChoice(it, it, true) },
+            siteCards = providers.map { SiteCard(it, it, "", "", "", "", emptyList(), hasEpisodes = true,
+                hasList = true, bulk = "on", chosen = "One series") },
+            episodes = providers.associateWith { EpisodeList(listOf(
+                EpisodeRow("42", "Comic", "1 listed", "CBZ", "Mixed", true)), loaded = true) })
+        show()
+        for (provider in providers + providers.first()) {
+            compose.onNodeWithTag("card-choose-$provider").performScrollTo().performClick()
+            compose.onNodeWithTag("select-episodes-$provider/42").assertIsOn()
+            val other = providers.single { it != provider }
+            compose.onNodeWithTag("select-episodes-$other/42").assertDoesNotExist()
+            compose.onNodeWithTag("nav-saving").performClick()
+        }
+        assertEquals(0, controller.goCalls)
+    }
+
     @Test fun providerExtrasCanEachBeIncludedAndRemovedWithoutChangingEpisodeTypes() {
         val extras = listOf("notes" to "Creator's notes", "music" to "Music", "stats" to "Views and likes", "comments" to "Comments")
         controller.state.value = controller.state.value.copy(settings = controller.state.value.settings!!.copy(
@@ -423,7 +521,9 @@ class RenderedScreensTest {
                 val checkbox = compose.onNodeWithContentDescription(label)
                 if (wanted) checkbox.assertIsOff() else checkbox.assertIsOn()
                 checkbox.performScrollTo().performClick()
-                compose.onNodeWithText("Save choices").performScrollTo().performClick()
+                // Save sits beside Cancel, outside the choices that scroll: in view however long they are.
+                compose.onNode(hasText("Save choices") and hasAnyAncestor(hasScrollAction())).assertDoesNotExist()
+                compose.onNodeWithText("Save choices").assertIsDisplayed().performClick()
                 val expected = extras.associate { it.first to (it.first == key && wanted) } +
                     mapOf("bought" to true, "free" to false)
                 assertEquals(expected, controller.typeChanges.last())
@@ -697,7 +797,10 @@ class RenderedScreensTest {
             SiteChoice("tappytoon", "Tappytoon", false, "Not in this build")))
         show()
         episodes()
-        compose.onNodeWithText("Recorded episodes · expand a provider and series").assertIsDisplayed()
+        // The view says what it is for and that it lists the whole account, which is what a first look takes for a fault.
+        compose.onNodeWithText("Choose what to download").assertIsDisplayed()
+        compose.onNodeWithText("Tap a series to see its episodes, including ones you haven't saved.")
+            .assertIsDisplayed()
         compose.onNodeWithText("Saved can include cloud storage. This list does not check files on this device.")
             .assertIsDisplayed()
         // Nothing is read until a site is opened, and a site this build cannot open is not listed.
@@ -708,8 +811,25 @@ class RenderedScreensTest {
         assertEquals(listOf<Pair<String, String?>>("tapas" to null), controller.episodeLoads)
         compose.onNode(hasTestTag("episodes-tapas") and hasText("Loading…")).assertExists()
         compose.runOnIdle { controller.state.value = controller.state.value.copy(episodes = mapOf(
-            "tapas" to EpisodeList(listOf(EpisodeRow("42", "Alpha Series", "1 / 3 saved", "CBZ", "Mixed")),
+            "tapas" to EpisodeList(listOf(EpisodeRow("42", "Alpha Series", "1 / 3 saved", "CBZ", "Mixed"),
+                EpisodeRow("43", "Beta Series", "No episodes listed yet", "Unknown", "Unknown"),
+                EpisodeRow("44", "Gamma Series", "No episodes listed yet", "Unknown", "Free")),
                 nextOffset = 200, loaded = true))) }
+        // A series whose episodes are not read has no format or access to name; one of the two known is still said.
+        compose.onNode(hasTestTag("episodes-tapas/43") and hasText("Beta Series") and hasText("No episodes listed yet")).assertExists()
+        compose.onNodeWithText("Unknown · Unknown").assertDoesNotExist()
+        compose.onNode(hasTestTag("episodes-tapas/44") and hasText("Unknown · Free")).assertExists()
+        // Series out of view are named under their site once it is open, and under no other site.
+        compose.onNodeWithTag("episodes-left-out-tapas").assertDoesNotExist()
+        compose.runOnIdle { controller.state.value = controller.state.value.copy(siteCards = listOf(
+            SiteCard("tapas", "Tapas", "", "", "", "", emptyList(), hasList = true,
+                leftOut = "Not shown while Free is off: 2 series known only from the site's Free Episodes list."))) }
+        compose.onNode(hasTestTag("episodes-left-out-tapas") and
+            hasText("Not shown while Free is off: 2 series known only from the site's Free Episodes list.")).assertExists()
+        compose.onNodeWithTag("episodes-left-out-webtoon").assertDoesNotExist()
+        // Each row that opens ends with an arrow: up on the open site, down on the closed site and the three series.
+        compose.onAllNodes(hasTestTag("episodes-arrow-up"), useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodes(hasTestTag("episodes-arrow-down"), useUnmergedTree = true).assertCountEquals(4)
         compose.onNode(hasTestTag("episodes-tapas") and hasText("Recorded list")).assertExists()
         compose.onNode(hasTestTag("episodes-tapas/42") and hasText("1 / 3 saved") and
             hasText("CBZ · Mixed")).assertExists()

@@ -217,6 +217,9 @@ class JobTests(unittest.TestCase):
             self.assertEqual(first['scan_elapsed_seconds'],5.0);self.assertEqual(first['elapsed_seconds'],7.0)
             second=archive_discovered(self.adapter,self.root,limit=1,max_seconds=60)
         self.assertEqual(second['scan_elapsed_seconds'],0.0)
+        from comic_archive.estimate import library_paces
+        with Inventory(self.root, read_only=True) as inventory:
+            self.assertEqual(library_paces(inventory.db), (5.0, 2.0))
     @patch('builtins.print')
     @patch('comic_archive.metadata.enrich_with_store')
     def test_gateway_failure_during_enrichment_pauses_without_requeuing_committed_archive(self,enrich,output):
@@ -1173,6 +1176,40 @@ class JobTests(unittest.TestCase):
         self.assertNotIn(('capture', '84'), self.adapter.calls)
         sync(self.adapter, self.root, self.report, history_round='synthetic-round')
         self.adapter.purchase_history_page.assert_called_once()
+
+    @patch('builtins.print')
+    def test_a_step_writes_down_which_site_the_record_belongs_to(self, output):
+        from comic_archive import series_scope, sites
+        sync(self.adapter, self.root, self.report)
+        for name in ('webtoon', 'tappytoon'):
+            self.adapter.site = sites.named(name)
+            sync(self.adapter, self.root, self.report, scan_only=True, refresh_lists=False)
+            with Inventory(self.root, read_only=True) as inventory:
+                self.assertEqual(series_scope._site(inventory.db, None), sites.named(name))
+
+    @patch('builtins.print')
+    def test_with_only_paid_chosen_a_step_reads_the_purchase_history_several_pages_at_a_time(self, output):
+        from comic_archive import download_selection
+        sync(self.adapter, self.root, self.report)
+
+        def page(cursor):
+            index = 0 if cursor is None else cursor['index']
+            return {'authenticated': True, 'scope_verified': True, 'record_ids': [f'record-{index}'],
+                    'page_identity': f'index:{index}', 'links': [], 'boundary_verified': index == 11,
+                    'next_cursor': None if index == 11 else {'contract': 'tapas-transactions-index-v1', 'index': index + 1}}
+
+        self.adapter.purchase_history_page = Mock(side_effect=page)
+        # Every type chosen: a page a step, as the lists are read beside it.
+        first = sync(self.adapter, self.root, self.report, history_round='synthetic-round', scan_only=True, refresh_lists=False)
+        self.assertEqual(first['refresh']['purchase_history']['pages'], 1)
+        with Inventory(self.root) as inventory:
+            download_selection.save(inventory.db, dict.fromkeys(download_selection.TYPES, False) | {'bought': True, 'thorough_ownership': False})
+        second = sync(self.adapter, self.root, self.report, history_round='synthetic-round', scan_only=True, refresh_lists=False)
+        self.assertEqual((second['refresh']['purchase_history']['pages'], second['refresh']['purchase_history']['status']),
+                         (11, 'pending'))
+        last = sync(self.adapter, self.root, self.report, history_round='synthetic-round', scan_only=True, refresh_lists=False)
+        self.assertEqual((last['refresh']['purchase_history']['pages'], last['refresh']['purchase_history']['status']),
+                         (12, 'checked'))
 
     @patch('builtins.print')
     def test_a_history_page_answered_with_an_error_waits_while_lists_and_series_are_read_and_is_asked_for_again(self, output):

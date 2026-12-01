@@ -55,6 +55,44 @@ class RemainingTests(unittest.TestCase):
                                  'saved_bytes': 0, 'left_bytes': 10 * EPISODES_PER_SERIES * EPISODE_BYTES})
 
 
+class WorkEstimateTests(unittest.TestCase):
+    def test_previous_builds_timed_batches_supply_a_pace_after_update(self):
+        from comic_archive.estimate import library_paces
+        with tempfile.TemporaryDirectory() as root, Inventory(Path(root)) as inventory:
+            for pages, seconds in ((0, 30), (10, 1000)):
+                run = inventory.start_run()
+                inventory.finish_run(run, 'finished', {'elapsed_seconds': seconds + 10, 'scan_elapsed_seconds': seconds,
+                    'refresh': {'successful_series_checks': 2, 'lists_refreshed': False, 'purchase_history': {'pages_read': pages}},
+                    'archived_episode_ids': ['4', '5']})
+            self.assertEqual(library_paces(inventory.db), (15.0, 5.0))
+
+    def test_old_library_gets_independent_persistent_active_paces(self):
+        from comic_archive import estimate, comic_selection, dashboard_model
+        with tempfile.TemporaryDirectory() as root:
+            with Inventory(Path(root)) as inventory:
+                inventory.observe('1', 'One', [{'id':'3', 'title':'Episode', 'order':1, 'access_state':'tapas_free'}], 'subscribed')
+                inventory.observe('2', 'Two', [], 'subscribed')
+                self.assertIsNone(estimate.measured_pace(inventory.db, 'check'))
+                estimate.record_duration(inventory.db, 'check', 20)
+                estimate.record_duration(inventory.db, 'check', 10)
+                self.assertIsNone(estimate.measured_pace(inventory.db, 'save'))
+                comic_selection.change(inventory.db, False)
+                comic_selection.change(inventory.db, True, '1')
+                inventory.mark('3', 'downloading')
+            state = dashboard_model.State()
+            state.account = {'configured': True}
+            state.status = library_status(root)
+            self.assertEqual(state.status['estimate']['work'], {'saves':1, 'file_checks':1, 'list_checks':2, 'check_pace':18, 'save_pace':None})
+            files = dashboard_model.card_work(state, False)
+            self.assertEqual((files['check'], files['check_time'], files['save'], files['save_time'], files['space']),
+                             ('1 series to check', '<1 min', '1 episode to save', 'Measuring…', '~20 MB'))
+            self.assertEqual(dashboard_model.card_work(state, True), {'check':'2 series to check', 'check_time':'<1 min'})
+            state.status['estimate']['work']['file_checks'] = 0
+            self.assertNotIn('check', dashboard_model.card_work(state, False))
+            state.status['estimate']['work']['saves'] = 0
+            self.assertEqual(dashboard_model.card_work(state, False), {})
+
+
 class SpaceTests(unittest.TestCase):
     def test_what_is_left_takes_a_usual_episodes_room_whatever_the_first_saved_episodes_took(self):
         value = remaining({'queued': 395, 'failed': 5, 'archived': 100}, 30, 0, None, 1_200_000_000)

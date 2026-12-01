@@ -73,9 +73,15 @@ def library_status(output,session=None):
             result['unsupported_titles'] = page['items']
             result['unsupported_next_offset'] = page['next_offset']
 
+        from .estimate import library_paces
+        check_pace, save_pace = library_paces(inventory.db)
     from .estimate import remaining
     result['estimate'] = remaining(result.get('selected_episodes_by_status', result['episodes_by_status']), result.get('selected_series_count', result['series_count']),
                                    result['series_without_scan_checkpoint_count'], result['recent_pace'], result['saved_bytes'])
+    selected = result['selected_episodes_by_status']
+    result['estimate']['work'] = {'saves': result['estimate']['waiting_episodes'] + selected.get('downloading', 0),
+                                  'list_checks': result['list_checks_left'], 'file_checks': result['file_checks_left'],
+                                  'check_pace': check_pace, 'save_pace': save_pace}
     # Rechecking an existing series is still work, but does not imply another
     # average series' worth of downloads. Keep it separate from the forecast.
     if result['scan_remaining_series_count']:

@@ -1,6 +1,8 @@
 package io.github.bcrute.comicarchiver.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +33,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import io.github.bcrute.comicarchiver.controller.SavedFileItem
+import io.github.bcrute.comicarchiver.controller.SeriesFiles
 import io.github.bcrute.comicarchiver.controller.CatalogState
 import io.github.bcrute.comicarchiver.controller.EpisodeList
 import io.github.bcrute.comicarchiver.controller.SiteChoice
@@ -40,8 +47,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.bcrute.comicarchiver.library.FolderLibraryState
 import io.github.bcrute.comicarchiver.words.say
@@ -65,10 +80,11 @@ fun LibraryScreen(
     onFolderQuery: (CatalogQuery, Boolean) -> Unit = { _, _ -> }, onOpenFolderFile: (String) -> Unit = {},
     actionsEnabled: Boolean = true,
     compactEditing: Boolean = false,
+    comicsFolder: @Composable () -> Unit = {},
     onWorkingLibrary: (() -> Unit)? = null,
     showFilesRequested: Boolean = false,
     onFilesRequestConsumed: () -> Unit = {},
-    showComicsRequested: Boolean = false,
+    requestedProvider: String? = null,
     onComicsRequestConsumed: () -> Unit = {},
     onChooseComics: (Boolean, String?, String?, String?) -> Unit = { _, _, _, _ -> },
     comicChoicesBusy: Boolean = false,
@@ -76,17 +92,22 @@ fun LibraryScreen(
     sites: List<SiteChoice> = emptyList(),
     episodes: Map<String, EpisodeList> = emptyMap(),
     onLoadEpisodes: (String, String?) -> Unit = { _, _ -> },
-    initialProvider: String? = null, bulkChoices: Map<String, String> = emptyMap(),
+    bulkChoices: Map<String, String> = emptyMap(),
+    leftOut: Map<String, String> = emptyMap(),
     onRefreshEpisodes: () -> Unit = {},
+    seriesFiles: Map<String, SeriesFiles> = emptyMap(),
+    onLoadSeriesFiles: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     var view by rememberSaveable { mutableStateOf("Files") }
+    // The series opened in the Series view, by folder. Kept here so they are still open after another view.
+    var openedSeries by rememberSaveable { mutableStateOf(listOf<String>()) }
     var options by remember { mutableStateOf(false) }
     BackHandler(enabled = view == "Export") { view = "Files" }
     LaunchedEffect(showFilesRequested) {
         if (showFilesRequested) { view = "Files"; onFilesRequestConsumed() }
     }
-    LaunchedEffect(showComicsRequested) {
-        if (showComicsRequested) { view = "Episodes"; onComicsRequestConsumed() }
+    LaunchedEffect(requestedProvider) {
+        if (requestedProvider != null) view = "Episodes"
     }
     val viewScroll = rememberLazyListState()
     var previousView by remember { mutableStateOf(view) }
@@ -128,18 +149,30 @@ fun LibraryScreen(
                 Text(say("library.copy_finished_archives_to_a_folder"))
                 ExportPanel(exportState, onPickFolder, onStartExport, onStopExport, actionsEnabled)
             }
-            else if (view == "Series") SeriesLibraryScreen(series)
+            else if (view == "Series") SeriesLibraryScreen(series, seriesFiles, catalog, openedSeries,
+                { openedSeries = it }, onLoadSeriesFiles, onOpenFile, actionsEnabled)
             else if (view == "Episodes") EpisodeLibraryScreen(sites, episodes, onLoadEpisodes, onRefreshEpisodes,
-                onChooseComics, comicChoicesBusy || !actionsEnabled, comicChoicesNotice, initialProvider, bulkChoices)
+                onChooseComics, comicChoicesBusy || !actionsEnabled, comicChoicesNotice, requestedProvider, bulkChoices, leftOut, onComicsRequestConsumed)
             else if (view == "Folder") FolderLibraryScreen(folderState, onFolderLoad, onOpenFolder,
                 onCloseFolder, onFolderQuery, onOpenFolderFile)
-            else SavedFilesScreen(catalog, onCatalogQuery, onOpenFile) {}
+            else SavedFilesScreen(catalog, onCatalogQuery, onOpenFile, suggestion = comicsFolder) {}
         }
     }
 }
 
+/**
+ * The saved series, one card each. A card opens to the series' saved episodes on this device, first episode
+ * first, each with Open: the files themselves, so a card that says three are saved opens to three. Opening
+ * a card reads only what is saved; it starts no download and asks the site nothing.
+ */
 @Composable
-private fun SeriesLibraryScreen(series: List<LibrarySeriesUi>) {
+private fun SeriesLibraryScreen(series: List<LibrarySeriesUi>, files: Map<String, SeriesFiles>, catalog: CatalogState,
+                                opened: List<String>, onOpened: (List<String>) -> Unit,
+                                onLoad: (String, Boolean) -> Unit, onOpen: (String) -> Unit, ready: Boolean) {
+    // An open card's files are read when it opens, and again whenever the card's own count of them changes.
+    series.filter { it.folder in opened }.forEach { item ->
+        key(item.folder) { LaunchedEffect(item.savedCount, ready) { if (ready) onLoad(item.folder, false) } }
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var format by rememberSaveable { mutableStateOf("All") }
     var sort by rememberSaveable { mutableStateOf("Title A–Z") }
@@ -211,16 +244,89 @@ private fun SeriesLibraryScreen(series: List<LibrarySeriesUi>) {
         } else if (matches.isEmpty()) {
             item { Text(say("library.no_saved_series_match_these_filters")) }
         } else {
-            items(matches, key = { it.seriesId }) { item ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(item.title, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            say("library.of_saved", "savedCount" to item.savedCount, "episodeCount" to item.episodeCount, "formatLabel" to item.formatLabel),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+            matches.forEach { entry ->
+                val open = entry.folder in opened
+                item(key = "series/${entry.folder}") {
+                    SeriesCard(entry, open) { onOpened(if (open) opened - entry.folder else opened + entry.folder) }
+                }
+                if (!open) return@forEach
+                val list = files[entry.folder]
+                list?.rows.orEmpty().forEach { file ->
+                    item(key = "file/${entry.folder}/${file.key}") { SeriesFileRow(file, entry.title, catalog, onOpen) }
+                }
+                // What stands under the rows: still reading, could not read, more to read, or nothing saved.
+                val tag = "series-files-${entry.folder}"
+                when {
+                    list == null || (list.loading && !list.loaded) -> item(key = "$tag/loading") {
+                        Text(say("library.loading"), Modifier.padding(start = 16.dp).testTag("$tag-loading"))
+                    }
+                    list.failed -> item(key = "$tag/failed") {
+                        TextButton(onClick = { onLoad(entry.folder, false) }, enabled = ready,
+                            modifier = Modifier.padding(start = 4.dp).testTag("$tag-retry")) {
+                            Text(say("library.could_not_read_retry"))
+                        }
+                    }
+                    list.more -> item(key = "$tag/more") {
+                        TextButton(onClick = { onLoad(entry.folder, true) }, enabled = ready && !list.loading,
+                            modifier = Modifier.padding(start = 4.dp).testTag("$tag-more")) {
+                            Text(if (list.loading) say("library.loading") else say("library.more_episodes"))
+                        }
+                    }
+                    list.rows.isEmpty() -> item(key = "$tag/none") {
+                        Text(say("library.no_saved_files_in_this_view"), Modifier.padding(start = 16.dp))
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * One series. The whole card is the button that opens and closes its episodes; the arrow at its end says which
+ * way it will go. An arrow, not the small text marker of the recorded list: on a phone that marker is easy to miss,
+ * and a card without a visible sign reads as a label.
+ */
+@Composable
+private fun SeriesCard(item: LibrarySeriesUi, open: Boolean, onToggle: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onToggle)
+            .semantics { stateDescription = if (open) say("library.expanded") else say("library.collapsed") }
+            .padding(12.dp).testTag("series-${item.folder}"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    say("library.of_saved", "savedCount" to item.savedCount, "episodeCount" to item.episodeCount, "formatLabel" to item.formatLabel),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            // The state is said by the card itself, so the arrow is for the eye only.
+            Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null,
+                modifier = Modifier.testTag(if (open) "series-arrow-up" else "series-arrow-down"))
+        }
+    }
+}
+
+/** One saved episode under its series. Open hands the file to the device's reader, as Open does in Files. */
+@Composable
+private fun SeriesFileRow(file: SavedFileItem, series: String, catalog: CatalogState, onOpen: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp).testTag("series-file-${file.key}"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(file.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            Text("${file.type} · ${file.size}", style = MaterialTheme.typography.bodySmall)
+            if (file.openId != null && catalog.feedbackFor == file.openId) catalog.feedback?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
+        file.openId?.let { id ->
+            val opening = catalog.openingId == id
+            val action = if (opening) say("library.opening") else say("library.open")
+            OutlinedButton(onClick = { onOpen(id) }, enabled = catalog.openingId == null,
+                modifier = Modifier.semantics { contentDescription = "$action ${file.title}, $series. ${file.filename}" }) {
+                Text(if (opening) say("library.opening_2") else say("library.open"))
             }
         }
     }

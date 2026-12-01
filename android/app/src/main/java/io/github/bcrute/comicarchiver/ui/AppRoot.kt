@@ -72,14 +72,14 @@ fun ComicArchiverAppRoot(
     notificationError: String? = null,
     onNotificationAccess: () -> Unit = {},
     updates: UpdateSettings? = null,
+    comicsFolder: @Composable (Boolean) -> Unit = {},
     signInContent: @Composable () -> Unit = {},
 ) {
     val state by controller.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(AppTab.SAVING) }
     var settingsPage by rememberSaveable { mutableStateOf("Overview") }
     var showFilesRequested by rememberSaveable(state.site, state.libraryId) { mutableStateOf(false) }
-    var comicsProvider by rememberSaveable(state.libraryId) { mutableStateOf<String?>(null) }
-    var showComicsRequested by rememberSaveable(state.libraryId) { mutableStateOf(false) }
+    var requestedComicsProvider by rememberSaveable(state.libraryId) { mutableStateOf<String?>(null) }
     var signOutSite by rememberSaveable { mutableStateOf<String?>(null) }
     var signOutLibrary by rememberSaveable { mutableStateOf<String?>(null) }
     // A card's Sign out or episode types on a site that is not the one shown: the site is shown first.
@@ -155,19 +155,22 @@ fun ComicArchiverAppRoot(
         val name = state.sites.firstOrNull { it.key == wanted }?.name ?: if (wanted == "tapas") "Tapas" else wanted
         val types = state.settings?.downloadTypes.orEmpty().takeIf { state.site == wanted && !state.siteBusy }.orEmpty()
         val extras = state.settings?.downloadExtras.orEmpty().takeIf { types.isNotEmpty() }.orEmpty()
+        // What Save would send, as the choices stand; null while there is nothing to save.
+        var pending by remember(wanted) { mutableStateOf<Map<String, Boolean>?>(null) }
         AlertDialog(
             onDismissRequest = { typesSite = null },
             title = { Text(say("window.download_choices_for", "name" to name)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (types.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else DownloadTypeChoices(types, state.settingsBusy, { chosen ->
-                        typesSite = null
-                        controller.setDownloadTypes(chosen)
-                    }, extras)
+                    else DownloadTypeChoices(types, state.settingsBusy, {}, extras, state.settings?.thoroughOwnership, onDraft = { pending = it })
                 }
             },
-            confirmButton = {},
+            // Save stays beside Cancel, in view however long the choices are: at the end of them it was a scroll away.
+            confirmButton = {
+                TextButton(onClick = { pending?.let { chosen -> typesSite = null; controller.setDownloadTypes(chosen) } },
+                    enabled = pending != null && types.isNotEmpty()) { Text(say("settings.save_choices")) }
+            },
             dismissButton = { TextButton(onClick = { typesSite = null }) { Text(say("app.cancel")) } },
         )
     }
@@ -222,8 +225,7 @@ fun ComicArchiverAppRoot(
                                 },
                                 onListAction = { site, action ->
                                     if (action == "choose") {
-                                        comicsProvider = site
-                                        showComicsRequested = true
+                                        requestedComicsProvider = site
                                         tab = AppTab.LIBRARY
                                     } else if (action == "retry_history") controller.retryHistory(site)
                                     else controller.listPreference(site, action)
@@ -246,6 +248,7 @@ fun ComicArchiverAppRoot(
                         AppTab.LIBRARY -> Column(Modifier.fillMaxSize()) {
                             LibraryScreen(
                                 series = state.toLibraryUi(),
+                                comicsFolder = { if (!compactEditing) comicsFolder(false) },
                                 catalog = state.catalog,
                                 onCatalogQuery = controller::loadCatalog,
                                 onOpenFile = controller::openSavedFile,
@@ -260,15 +263,18 @@ fun ComicArchiverAppRoot(
                                 onWorkingLibrary = if (workingLibraries.enabled) ({ settingsPage = "Libraries"; tab = AppTab.SETTINGS }) else null,
                                 showFilesRequested = showFilesRequested,
                                 onFilesRequestConsumed = { showFilesRequested = false },
-                                showComicsRequested = showComicsRequested,
-                                onComicsRequestConsumed = { showComicsRequested = false },
-                                sites = state.sites, episodes = state.episodes, initialProvider = comicsProvider, bulkChoices = state.siteCards.associate { it.site to it.bulk },
+                                requestedProvider = requestedComicsProvider,
+                                onComicsRequestConsumed = { requestedComicsProvider = null },
+                                sites = state.sites, episodes = state.episodes, bulkChoices = state.siteCards.associate { it.site to it.bulk },
+                                leftOut = state.siteCards.associate { it.site to it.leftOut },
                                 onLoadEpisodes = controller::loadEpisodes, onRefreshEpisodes = controller::refreshEpisodes,
+                                seriesFiles = state.seriesFiles, onLoadSeriesFiles = controller::loadSeriesFiles,
                                 onChooseComics = controller::chooseComics, comicChoicesBusy = state.settingsBusy,
                                 comicChoicesNotice = state.comicChoicesNotice,
                             )
                         }
                         AppTab.SETTINGS -> SettingsPages(
+                            comicsFolder = { comicsFolder(true) },
                             state = state,
                             onTheme = controller::setTheme,
                             onWifiOnly = controller::setWifiOnly,

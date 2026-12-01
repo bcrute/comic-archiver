@@ -500,6 +500,37 @@ class ActivitySessionTest {
         }
     }
 
+    @Test fun aSeriesCardReadsItsOwnFilesAndReadsThemFromStorageOnceWhenTheirCountDisagrees() {
+        ready()
+        compose.onNodeWithTag("nav-library").performClick()
+        compose.onNodeWithText("Series").performClick()
+        fun asked() = app.fake.catalogAsked.map { JSONObject(it).getJSONObject("options") }.filter { it.has("folder") }
+        compose.waitForIdle()
+        assertEquals(0, asked().size) // A closed card reads nothing.
+        compose.onNodeWithTag("series-test").performClick()
+        // The card says four files are saved and the list read has one: the files themselves are read, once.
+        awaitState { asked().size == 2 }
+        asked().forEach { options ->
+            assertEquals(listOf("test", "device", "episodes", "series", ""),
+                listOf("folder", "location", "kind", "sort", "query").map { options.getString(it) })
+            assertEquals(0 to 200, options.getInt("offset") to options.getInt("limit"))
+        }
+        assertEquals(listOf(false, true), asked().map { it.getBoolean("refresh") })
+        awaitState { app.controller.state.value.seriesFiles["test"]?.let { it.loaded && !it.loading } == true }
+        assertEquals(listOf("One"), app.controller.state.value.seriesFiles.getValue("test").rows.map { it.title })
+        compose.onNodeWithText("One").assertIsDisplayed()
+        // The Files view's own list and filters were left as they were.
+        assertNull(app.controller.state.value.catalog.query.folder)
+        assertEquals("" to "saved_desc", app.controller.state.value.catalog.query.let { it.query to it.sort })
+        compose.onNodeWithText("Open").performClick()
+        awaitState { app.fake.count("file_open") == 1 }
+        assertEquals("a".repeat(64), JSONObject(app.fake.lastArgs.getValue("file_open")).getString("id"))
+        // The disagreement does not go on being read, and nothing was started.
+        awaitState { app.controller.state.value.catalog.openingId == null }
+        assertEquals(2, asked().size)
+        assertEquals(0, app.fake.count("go"))
+    }
+
     @Test fun theSavedLibraryIsNotReadAgainEveryFewSecondsWhileSavingAndIsReadOnceWhenTheDownloadEnds() {
         ready()
         app.fake.statusPayload = """{"worker":{"running":true,"state":"busy"},"account":{"status":"running","phase":"archive"}}"""
@@ -586,11 +617,14 @@ class LifecycleBridge : PythonBridge {
     @Volatile var settingsGate: Pair<CountDownLatch, CountDownLatch>? = null
     @Volatile var supportReadable = true
     val lastArgs = ConcurrentHashMap<String, String>()
+    /** Every reading asked of the file list, in order. */
+    val catalogAsked = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val calls = ConcurrentHashMap<String, AtomicInteger>()
     fun count(op: String) = calls[op]?.get() ?: 0
     override fun dispatch(op: String, argsJson: String): String {
         calls.computeIfAbsent(op) { AtomicInteger() }.incrementAndGet()
         lastArgs[op] = argsJson
+        if (op == "file_catalog") catalogAsked.add(argsJson)
         if (op in setOf("support_details", "support_save") && !supportReadable)
             return """{"ok":false,"code":"refused"}"""
         if (op == "support_save") {

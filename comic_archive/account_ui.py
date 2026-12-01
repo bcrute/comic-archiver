@@ -87,12 +87,16 @@ def change_speed(workspace, value, *, closing, on_stop_requested=None):
 
 
 def download_types(workspace):
-    from .download_selection import TYPES, read
+    from .download_selection import THOROUGH, TYPES, read, thorough_ownership
     from .inventory import Inventory
     if not (workspace.library / '.archive-state/inventory.sqlite3').is_file():
         return dict.fromkeys(TYPES, True)
     with Inventory(workspace.library, read_only=True) as inventory:
-        return read(inventory.db)
+        choices = read(inventory.db)
+        saved = thorough_ownership(inventory.db, default=None)
+        if saved is not None:
+            choices[THOROUGH] = saved
+        return choices
 
 
 def download_extras(workspace):
@@ -108,9 +112,12 @@ def download_extras(workspace):
 
 
 def change_download_types(workspace, value, *, closing, on_stop_requested=None):
-    from .download_selection import save, validate
+    from .download_selection import THOROUGH, save, validate
+    from . import sites
     from .inventory import Inventory
     value = validate(value)
+    if THOROUGH in value and sites.of_session(workspace.session).key != 'tapas':
+        raise ArchiveError('The thorough ownership check is available on Tapas.')
 
     def save_choices():
         with Inventory(workspace.library) as inventory:

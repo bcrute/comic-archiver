@@ -25,8 +25,8 @@ def options(query):
     try:
         if len(query) > 2048:
             raise ValueError
-        values = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=8, errors='strict')
-        if set(values) - {'location','q','kind','sort','offset','limit','summary','refresh'} or any(len(v) != 1 for v in values.values()):
+        values = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=9, errors='strict')
+        if set(values) - {'location','q','kind','sort','offset','limit','summary','refresh','folder'} or any(len(v) != 1 for v in values.values()):
             raise ValueError
         values = {k:v[0] for k,v in values.items()}
         import re
@@ -47,8 +47,13 @@ def options(query):
             raise ValueError
         if any(values.get(k,'0') not in {'0','1'} for k in ('summary','refresh')):
             raise ValueError
+        # One series only, by the name of its folder. The name is compared and never opened, and it is a plain
+        # name: nothing that could stand for another place.
+        folder = {'folder': values['folder']} if 'folder' in values else {}
+        if folder and not re.fullmatch(r'(?![.])[^/\\\x00]{1,255}', folder['folder']):
+            raise ValueError
         return dict(location=location, query=query, kind=kind, sort=sort, offset=offset, limit=limit,
-                    summary=values.get('summary') == '1', refresh=values.get('refresh') == '1')
+                    summary=values.get('summary') == '1', refresh=values.get('refresh') == '1') | folder
     except (ValueError, UnicodeError):
         raise ArchiveError('Choose supported saved-file filters.') from None
 
@@ -140,7 +145,7 @@ class Catalog:
                                     'files':0, 'episodes':0, 'bytes':0}
 
         def add(path, kind, series, title='', saved=None, episode=None, location='device', size=None, downloadable=True,
-                order=-1):
+                order=-1, folder=None):
             if location == 'device':
                 if not path.is_file() or any(p.is_symlink() for p in (path, *path.parents)):
                     return
@@ -153,10 +158,11 @@ class Catalog:
                 identifier = self.export_id(workspace, path) if downloadable else None
             else:
                 timestamp = date(saved); identifier = None
-            # The order only sorts the list; it is taken out of the rows the page receives.
+            # The order only sorts the list and the folder only picks one series; both are taken out of the rows
+            # the page receives.
             rows.append({'id':identifier, 'filename':path.name, 'kind':kind, 'series':series,
                          'title':title, 'saved_at':timestamp, 'date_source':'saved' if date(saved) else 'file_modified',
-                         'size':size, 'location':location, 'order':order})
+                         'size':size, 'location':location, 'order':order, 'folder':folder})
             group = groups[location]; group['files'] += 1
             if size is not None: group['bytes'] += size
             if kind in {'cbz', 'epub', 'tar.zst'}:
@@ -175,10 +181,10 @@ class Catalog:
             if not sidecars:
                 continue
             local_archives = bool(archives)
-            add(folder/'series.json', 'series_metadata', series_title, downloadable=local_archives)
+            add(folder/'series.json', 'series_metadata', series_title, downloadable=local_archives, folder=folder.name)
             cover = series.get('cover_file')
             if isinstance(cover, str) and cover in {'cover.jpg','cover.png','cover.webp','cover.gif'}:
-                add(folder/cover, 'cover', series_title, downloadable=local_archives)
+                add(folder/cover, 'cover', series_title, downloadable=local_archives, folder=folder.name)
             for sidecar in sorted(sidecars):
                 value = metadata(sidecar)
                 if not value:
@@ -190,9 +196,10 @@ class Catalog:
                 title = text(value.get('title'))
                 episode = archive.relative_to(root).as_posix()
                 order = episode_order(value, archive)
-                add(archive, extension[1:], series_title, title, value.get('imported_at'), episode, order=order)
+                add(archive, extension[1:], series_title, title, value.get('imported_at'), episode, order=order,
+                    folder=folder.name)
                 add(sidecar, 'episode_metadata', series_title, title, value.get('imported_at'),
-                    downloadable=archive.is_file(), order=order)
+                    downloadable=archive.is_file(), order=order, folder=folder.name)
                 if not settings:
                     continue
                 for provider in receipt_providers:
@@ -227,15 +234,15 @@ class Catalog:
                             else:
                                 continue
                             add(Path(name), kind, series_title, item_title, record['verified_at'], episode,
-                                location, downloadable=False, order=item_order)
+                                location, downloadable=False, order=item_order, folder=folder.name)
         return {'rows':rows, 'locations':list(groups.values()), 'episode_count':len(episodes),
                 'file_count':len(rows), 'updated_at':datetime.now(timezone.utc).isoformat()}
 
     def page(self, workspace, local, *, location='all', query='', kind='all', sort='saved_desc', offset=0, limit=50,
-             summary=False, refresh=False):
+             summary=False, refresh=False, folder=None):
         value = self.snapshot(workspace, local, refresh)
         return page_snapshot(value, location=location, query=query, kind=kind, sort=sort,
-                             offset=offset, limit=limit, summary=summary)
+                             offset=offset, limit=limit, summary=summary, folder=folder)
 
 
 def merge(snapshots):
@@ -259,7 +266,7 @@ def merge(snapshots):
 
 
 def page_snapshot(value, *, location='all', query='', kind='all', sort='saved_desc', offset=0, limit=50,
-                  summary=False):
+                  summary=False, folder=None):
     """One catalog's presentation rules, shared by filesystem and Android document facts.
 
     Collectors own their storage and authority. This function never reads files or
@@ -272,6 +279,7 @@ def page_snapshot(value, *, location='all', query='', kind='all', sort='saved_de
         return result
     needle = query.casefold()
     rows = [r for r in value['rows'] if (location == 'all' or r['location'] == location)
+            and (folder is None or r.get('folder') == folder)
             and (kind == 'all' or kind == 'episodes' and r['kind'] in {'cbz','epub','tar.zst'}
                  or kind == 'metadata' and r['kind'] in {'episode_metadata','series_metadata'}
                  or kind == 'covers' and r['kind'] == 'cover')
@@ -283,5 +291,5 @@ def page_snapshot(value, *, location='all', query='', kind='all', sort='saved_de
         rows.sort(key=lambda r:(r['saved_at'] or '', r['series'], r['filename'], r['location']), reverse=sort == 'saved_desc')
     total = len(rows)
     offset = min(offset, ((total-1)//limit)*limit if total else 0)
-    files = [{k:v for k,v in r.items() if k != 'order'} for r in rows[offset:offset+limit]]
+    files = [{k:v for k,v in r.items() if k not in ('order', 'folder')} for r in rows[offset:offset+limit]]
     return result | {'files':files, 'total':total, 'offset':offset, 'limit':limit}

@@ -14,6 +14,8 @@ data class AppState(
     val settingsBusy: Boolean = false,
     val settingsNotice: Notice? = null,
     val catalog: CatalogState = CatalogState(),
+    /** The saved files of each series opened in the Library, by the series' folder. */
+    val seriesFiles: Map<String, SeriesFiles> = emptyMap(),
     val theme: AppTheme = AppTheme.SYSTEM,
     val cloud: CloudStatus? = null,
     val cloudBusy: Boolean = false,
@@ -71,11 +73,17 @@ data class SiteCard(val site: String, val name: String, val title: String, val s
                     val signOut: Boolean = false, val signOutEnabled: Boolean = false,
                     val speed: String = "", val speedEnabled: Boolean = false, val speeds: List<SpeedOption> = emptyList(),
                     val selection: String = "", val listOnly: Boolean = false, val hasEpisodes: Boolean = false, val hasList: Boolean = false, val bulk: String = "",
+                    /** Which series the site downloads, in words; blank when the card has nothing to say of it. */
+                    val chosen: String = "",
+                    /** Which of the site's series are out of view, in words; blank when none is. */
+                    val leftOut: String = "", val work: CardWork? = null, val selectionNote: String = "",
                     val details: String = "", val canRetryHistory: Boolean = false, val unsupportedOffset: Int? = null) {
     /** Whether the Library's lists read while [before] was this site's card are out of date now: episodes or a
-     *  list have appeared (a cleared list shown again may bring only its series), or a list-only fetch has stopped. */
+     *  list have appeared (a cleared list shown again may bring only its series), a list-only fetch has stopped,
+     *  or series have gone out of view or come back. */
     fun outdatesLists(before: SiteCard): Boolean = before.site == site && (hasEpisodes && !before.hasEpisodes ||
-        hasList && !before.hasList || before.listOnly && before.download == "running" && download == "stopped")
+        hasList && !before.hasList || before.listOnly && before.download == "running" && download == "stopped" ||
+        leftOut != before.leftOut)
 
     companion object {
         /** The cards of a site_cards answer, or null when it is not one. A card missing a part is left out. */
@@ -120,13 +128,19 @@ data class SiteCard(val site: String, val name: String, val title: String, val s
                                 speed.opt("label") as? String ?: return@mapNotNull null)
                         }
                     },
-                    card.opt("selection") as? String ?: "", card.optBoolean("list_only"), card.optBoolean("has_episodes"), card.optBoolean("has_list"), card.optString("bulk"),
-                    card.optString("details"), card.optBoolean("can_retry_history"),
+                    card.opt("selection") as? String ?: "", card.optBoolean("list_only"), card.optBoolean("has_episodes"), card.optBoolean("has_list"), card.optString("bulk"), card.opt("chosen") as? String ?: "",
+                    card.opt("left_out") as? String ?: "", card.optJSONObject("work")?.let {
+                        CardWork(it.optString("check"), it.optString("check_time"), it.optString("save"),
+                            it.optString("save_time"), it.optString("space"), it.optBoolean("short"))
+                    }, card.optString("selection_note"), card.optString("details"), card.optBoolean("can_retry_history"),
                     card.opt("unsupported_next_offset") as? Int)
             }
         }
     }
 }
+
+data class CardWork(val check: String, val checkTime: String, val save: String, val saveTime: String,
+                    val space: String, val short: Boolean)
 
 data class CardRow(val name: String, val value: String, val warning: Boolean)
 
@@ -218,6 +232,7 @@ data class DownloadSettings(
     val downloadTypes: List<DownloadTypeChoice> = emptyList(),
     /** What else the site saves beside each episode when chosen; empty for a site that shows none. */
     val downloadExtras: List<DownloadTypeChoice> = emptyList(),
+    val thoroughOwnership: Boolean? = null,
 )
 
 sealed interface SignInState {
@@ -259,6 +274,8 @@ data class LibraryEntry(
     val kind: LibraryKind,
     val episodeCount: Int,
     val savedCount: Int,
+    /** The name of the series' folder in the library: what its files are asked for by. */
+    val folder: String = seriesId,
 )
 
 /** User-visible words only: no paths, hosts, tokens or stack traces. */

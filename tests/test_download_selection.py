@@ -40,6 +40,16 @@ class DownloadSelectionTests(unittest.TestCase):
         with Inventory(self.root, read_only=True) as inventory:
             self.assertEqual(selection.read(inventory.db), choices('bought'))
 
+    def test_thorough_unset_is_on_and_explicit_off_survives_other_choices_and_restart(self):
+        with Inventory(self.root) as inventory:
+            selection.save(inventory.db, choices('bought'))
+            self.assertTrue(selection.thorough_ownership(inventory.db))
+            selection.save(inventory.db, choices('bought') | {selection.THOROUGH: False})
+            selection.save(inventory.db, choices('free'))
+            selection.save(inventory.db, choices('bought'))
+        with Inventory(self.root, read_only=True) as inventory:
+            self.assertFalse(selection.thorough_ownership(inventory.db))
+
     def test_paid_choice_includes_free_companions_for_every_provider_but_not_unrelated_free_series(self):
         for site in sites.SITES:
             with self.subTest(site=site.key), Inventory(self.root / site.key) as inventory:

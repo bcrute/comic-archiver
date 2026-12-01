@@ -8,7 +8,7 @@ import sqlite3
 import time
 
 from . import android_download, android_session, sites, worker_host
-from .dashboard_model import SPEED_NAMES, SPEEDS, State, card_summary, download_choice, pill, view
+from .dashboard_model import SPEED_NAMES, SPEEDS, State, card_summary, card_work, download_choice, pill, paid_series_choice, series_choice, series_left_out, view
 from .local_library import LOCAL_OWNER
 from .messages import say
 from .models import ArchiveError
@@ -60,10 +60,15 @@ class Cards:
             bulk = reading['bulk']
             s.loaded = True
             s.refreshed(now)
+            s.series_bulk = bulk
         v = view(s, now)
         summary = card_summary(s, v)
         hidden = android_download.list_hidden(workspace, fresh)
         mode = android_download.list_only(workspace)
+        chosen = note = ''
+        if s.series_bulk and v['signout_visible']:
+            chosen, note = paid_series_choice(s.status, s.account, s.series_bulk, mode)
+            chosen = chosen or series_choice(s.status, s.series_bulk)
         return {'bulk': bulk, 'site': site.key, 'name': site.name, 'title': v['title'], 'state': summary['state'],
                 'appearance': summary['appearance'], 'message': s.message.text if s.message else '',
                 # The download's own word for where it is, so the phone can tell a card read before a press of
@@ -83,7 +88,12 @@ class Cards:
                 'speeds': [{'key': key, 'label': SPEED_NAMES[key]} for key in SPEEDS],
                 'selection': (say('window.download_value', value=say('window.episode_list_only')) if mode
                               else download_choice(s.account if s.loaded else None)[0]),
-                'list_only': mode,
+                'list_only': mode, 'work': card_work(s, mode),
+                # Which series the site downloads, said on the card of a signed-in site so that it is read before
+                # Start is pressed. A card that cannot be read now keeps what it last said, as its counts do.
+                'chosen': chosen, 'selection_note': note,
+                # Said where the site's series are listed, so that series out of view are not taken for lost.
+                'left_out': series_left_out(s.status),
                 'has_episodes': bool((s.status or {}).get('episode_count')) and not hidden,
                 'has_list': bool((s.status or {}).get('episode_count') or (s.status or {}).get('series_count'))
                             and not hidden,
@@ -124,14 +134,6 @@ class Cards:
             network = registry.network_status(LOCAL_OWNER, identity)
         except (ArchiveError, OSError):
             network = None
-        bulk = 'on'
-        if (workspace.library / '.archive-state/inventory.sqlite3').is_file():
-            from . import comic_selection
-            from .inventory import Inventory
-            with Inventory(workspace.library, read_only=True) as inventory:
-                policy = comic_selection.read(inventory.db)
-                overrides = comic_selection._episode_table(inventory.db) and inventory.db.execute(
-                    'SELECT 1 FROM comic_episode_choices LIMIT 1').fetchone()
-                bulk = 'mixed' if policy['exceptions'] or overrides else 'on' if policy['default'] else 'off'
+        bulk = status.get('series_bulk', 'on')
         # recorded is the download as its record has it: one whose downloader has yet to start still says running.
         return {'status': status, 'account': account, 'recorded': download, 'network': network, 'bulk': bulk}

@@ -21,6 +21,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -134,28 +135,38 @@ fun SettingsScreen(
             }
         }
         if (settings.downloadTypes.isNotEmpty())
-            DownloadTypesCard(settings.downloadTypes, settings.downloadExtras, siteName, busy, onDownloadTypes)
+            DownloadTypesCard(settings.downloadTypes, settings.downloadExtras, settings.thoroughOwnership, siteName, busy, onDownloadTypes)
     }
 }
 
 /** As the desktop's episode-type choices: nothing is saved until Save, and one type always stays chosen. */
 @Composable
-private fun DownloadTypesCard(types: List<DownloadTypeChoice>, extras: List<DownloadTypeChoice>, siteName: String,
+private fun DownloadTypesCard(types: List<DownloadTypeChoice>, extras: List<DownloadTypeChoice>, thoroughOwnership: Boolean?, siteName: String,
                               busy: Boolean, onSave: (Map<String, Boolean>) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(say("settings.episode_types_on", "siteName" to siteName), style = MaterialTheme.typography.titleMedium)
-            DownloadTypeChoices(types, busy, onSave, extras)
+            DownloadTypeChoices(types, busy, onSave, extras, thoroughOwnership)
         }
     }
 }
 
-/** The episode types, then the extras the site shows, and their one Save: for Settings and a dashboard card. */
+/** The episode types, then the extras the site shows, and their one Save: for Settings and a dashboard card.
+ *  A place that draws Save itself, as a dialog does beside its Cancel so that it stays in view, gives [onDraft]:
+ *  it is told the choices as they stand, or null while there is nothing to save, and no Save is drawn here. */
 @Composable
 internal fun DownloadTypeChoices(types: List<DownloadTypeChoice>, busy: Boolean, onSave: (Map<String, Boolean>) -> Unit,
-                                 extras: List<DownloadTypeChoice> = emptyList()) {
-    val stored = (types + extras).associate { it.key to it.chosen }
+                                 extras: List<DownloadTypeChoice> = emptyList(),
+                                 thoroughOwnership: Boolean? = null,
+                                 onDraft: ((Map<String, Boolean>?) -> Unit)? = null) {
+    val ownership = thoroughOwnership?.let {
+        DownloadTypeChoice("thorough_ownership", say("settings.thorough_ownership"), say("settings.thorough_ownership_help"), it)
+    }
+    val stored = (types + extras + listOfNotNull(ownership)).associate { it.key to it.chosen }
     var draft by remember(stored) { mutableStateOf(stored) }
+    // One episode type always stays chosen; the extras may all be off.
+    val savable = !busy && draft != stored && types.any { draft[it.key] == true }
+    if (onDraft != null) SideEffect { onDraft(draft.takeIf { savable }) }
     @Composable
     fun Choice(type: DownloadTypeChoice) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -172,16 +183,20 @@ internal fun DownloadTypeChoices(types: List<DownloadTypeChoice>, busy: Boolean,
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        types.forEach { Choice(it) }
+        types.forEach { type ->
+            Choice(type)
+            if (type.key == "bought" && ownership != null && draft["bought"] == true &&
+                types.none { it.key != "bought" && draft[it.key] == true }) {
+                Column(Modifier.padding(start = 24.dp)) { Choice(ownership) }
+            }
+        }
         Text(say("settings.already_saved_files_are_kept_choices"))
         if (extras.isNotEmpty()) {
             Text(say("settings.also_save"), style = MaterialTheme.typography.titleSmall)
             extras.forEach { Choice(it) }
             Text(say("settings.extras_are_kept"), style = MaterialTheme.typography.bodySmall)
         }
-        // One episode type always stays chosen; the extras may all be off.
-        OutlinedButton(onClick = { onSave(draft) },
-            enabled = !busy && draft != stored && types.any { draft[it.key] == true }) { Text(say("settings.save_choices")) }
+        if (onDraft == null) OutlinedButton(onClick = { onSave(draft) }, enabled = savable) { Text(say("settings.save_choices")) }
     }
 }
 

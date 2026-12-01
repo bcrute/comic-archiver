@@ -66,12 +66,16 @@ def page(root, series_id=None, offset=0, limit=PAGE_SIZE, *, saved_only=False):
             lambda mark, key: access_kind(mark, expirations.get(key)) if key is not None else None,
             deterministic=True)
         if series_id is None:
+            from . import series_scope
+            # A series left out while Free is switched off is not listed: nothing of it can be chosen or saved.
+            out = series_scope.left_out(inventory.db)
+            inventory.db.create_function('left_out', 1, lambda key: key in out, deterministic=True)
             rows = inventory.db.execute('''SELECT s.id,s.title,COUNT(e.id) AS episodes,
                 COALESCE(SUM(e.status='archived'),0) AS saved,
                 GROUP_CONCAT(DISTINCT recorded_format(e.archive_path)) AS formats,
                 GROUP_CONCAT(DISTINCT recorded_access(e.access_state,e.id)) AS access_kinds FROM series s
                 LEFT JOIN episodes e ON e.series_id=s.id AND (?=0 OR e.status='archived')
-                WHERE ?=0 OR e.id IS NOT NULL GROUP BY s.id
+                WHERE (?=0 OR e.id IS NOT NULL) AND NOT left_out(s.id) GROUP BY s.id
                 ORDER BY s.title COLLATE NOCASE,s.id LIMIT ? OFFSET ?''',
                 (saved_only, saved_only, limit + 1, offset)).fetchall()
         else:

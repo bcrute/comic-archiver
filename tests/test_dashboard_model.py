@@ -91,6 +91,57 @@ class WordingTests(unittest.TestCase):
         for seconds, said in ((10, 'a few seconds'), (60, 'about a minute'), (600, 'about 10 minutes')):
             self.assertEqual(model.wait_text(seconds), said)
 
+    def test_series_out_of_view_are_counted_in_words_and_nothing_is_said_when_none_is(self):
+        self.assertEqual(model.series_left_out({'series_count': 5, 'listed_series_count': 3}),
+                         "Not shown while Free is off: 2 series known only from the site's free listings or public catalog.")
+        # With the Wait Until Free list left out as well, both choices and both lists are named.
+        self.assertEqual(model.series_left_out({'series_count': 5, 'listed_series_count': 3,
+                                                'lists_left_out': ['free_episodes', 'wait_until_free']}),
+                         'Not shown while Free and Limited unlocks are off: '
+                         "2 series known only from the site's free listings, public catalog or Wait Until Free.")
+        self.assertEqual(model.series_left_out({'series_count': 5, 'listed_series_count': 3, 'lists_left_out': ['free_episodes']}),
+                         "Not shown while Free is off: 2 series known only from the site's free listings or public catalog.")
+        # None out of view, a status from before the count, and no status at all say nothing.
+        for status in ({'series_count': 5, 'listed_series_count': 5}, {'series_count': 5}, {}, None):
+            self.assertEqual(model.series_left_out(status), '')
+
+    def test_paid_scope_explains_what_the_count_means_in_each_mode(self):
+        status = {'listed_series_count': 801, 'selected_series_count': 8}
+        types = dict(bought=True, free=False, limited=False, unclassified=False)
+        def wording(bulk, list_only=False, **changes):
+            return model.paid_series_choice(status, {'download_types': types | changes}, bulk, list_only)
+
+        heading = 'Search all 801 series for unlocks'
+        self.assertEqual(wording('on'), (heading, 'Automatically save permanent unlocks and free episodes in the same series. No picks needed.'))
+        self.assertEqual(wording('on', True), (heading, 'List permanent unlocks and free episodes in the same series. Choose Episode files to save them automatically.'))
+        for bulk in ('mixed', 'off'):
+            self.assertEqual(wording(bulk, True), (heading, 'List permanent unlocks and free episodes in the same series. Your picks apply when saving files.'))
+        self.assertIn('8 of 801', wording('mixed')[0])
+        self.assertNotIn('No picks needed', wording('mixed')[1])
+        self.assertEqual(wording('off'), ('Chosen to download: nothing', ''))
+        for key in ('free', 'limited', 'unclassified'):
+            self.assertEqual(wording('on', **{key: True}), ('', ''))
+        self.assertEqual(model.paid_series_choice(None, {'download_types': None}, 'on', False), ('', ''))
+        self.assertEqual(model.paid_series_choice(None, {'download_types': types}, 'on', False)[0], 'Search your series for unlocks')
+
+    def test_a_card_says_which_series_are_chosen_by_count_and_never_claims_more_than_it_knows(self):
+        def line(bulk, listed=None, chosen=None):
+            return model.series_choice({'series_count': listed, 'selected_series_count': chosen}, bulk)
+        # Nothing listed yet: every policy says the same, since there is nothing to count or to have chosen from.
+        for bulk in ('on', 'off', 'mixed'):
+            self.assertEqual(line(bulk, 0, 0), 'Chosen to download: everything in your lists')
+        self.assertEqual(model.series_choice(None, 'on'), 'Chosen to download: everything in your lists')
+        self.assertEqual(line('on', 1460, 1460), 'Chosen to download: all 1,460 series in your lists')
+        self.assertEqual(line('off', 1460, 0), 'Chosen to download: nothing')
+        self.assertEqual(line('mixed', 1460, 12), 'Chosen to download: 12 of 1,460 series in your lists')
+        self.assertEqual(line('mixed', 1460, 1459), 'Chosen to download: 1,459 of 1,460 series in your lists')
+        # Every series or none, with single episodes chosen inside them: a count of series would mislead.
+        for chosen in (1460, 0):
+            self.assertEqual(line('mixed', 1460, chosen), 'Chosen to download: your choice of episodes from 1,460 series')
+        # A count that is not one is no count.
+        self.assertEqual(line('mixed', 1460, 'x'), 'Chosen to download: your choice of episodes from 1,460 series')
+        self.assertEqual(line('on', True, 3), 'Chosen to download: everything in your lists')
+
     def test_time_left_waits_for_an_estimate_and_says_what_is_still_to_check(self):
         self.assertEqual(model.time_left(None), '')
         self.assertEqual(model.time_left({'waiting_episodes': 0, 'unchecked_series': 0, 'seconds': 60}), '')

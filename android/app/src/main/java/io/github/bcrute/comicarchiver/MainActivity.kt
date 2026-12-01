@@ -163,6 +163,16 @@ class MainActivity : ComponentActivity() {
                     folderPickerTicket = null
                     if (uri != null && ticket != null) openedLibrary.select(uri, ticket)
                 }
+                var comicsPickerLibrary by rememberSaveable { mutableStateOf<String?>(null) }
+                fun folderError() = controller.openNotice(Notice(BetaCodes.STORAGE_LOW, say("app.android_could_not_open_the_folder")))
+                val pickComics = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                    val id = comicsPickerLibrary
+                    comicsPickerLibrary = null
+                    val now = controller.state.value
+                    if (uri != null && id == now.libraryId && now.workspaceReady && !now.libraryBusy) {
+                        try { app.comicsFolder(now.libraryId).choose(uri) } catch (_: RuntimeException) { folderError() }
+                    }
+                }
                 val pickFolder = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocumentTree(),
                 ) { uri ->
@@ -204,6 +214,20 @@ class MainActivity : ComponentActivity() {
                                         notificationError = say("app.android_could_not_open_notification_settings")
                                     }
                                     DownloadNotificationAccess.ENABLED -> Unit
+                                }
+                            },
+                            comicsFolder = { settings ->
+                                key(appState.libraryId) {
+                                    io.github.bcrute.comicarchiver.ui.ComicsFolderCard(
+                                        app.comicsFolder(appState.libraryId), settings,
+                                        appState.workspaceReady && !appState.libraryBusy,
+                                    ) {
+                                        comicsPickerLibrary = appState.libraryId
+                                        try { pickComics.launch(null) } catch (_: RuntimeException) {
+                                            comicsPickerLibrary = null
+                                            folderError()
+                                        }
+                                    }
                                 }
                             },
                             exportState = panel,

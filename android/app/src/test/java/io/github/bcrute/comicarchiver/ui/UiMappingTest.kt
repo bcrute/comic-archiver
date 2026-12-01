@@ -222,6 +222,13 @@ class UiMappingTest {
     }
 
     @Test
+    fun `a library row carries its folder, which is the series id only when no folder is named`() {
+        assertEquals(listOf("s1", "s2"), state().toLibraryUi().map { it.folder })
+        val named = LibraryEntry("s1", "Sample Comic", LibraryKind.COMIC, 3, 3, folder = "Sample Comic (2)").toSeriesUi()
+        assertEquals("Sample Comic (2)" to "s1", named.folder to named.seriesId)
+    }
+
+    @Test
     fun `every internal export failure maps to exactly one public issue`() {
         assertEquals(PublicIssue.JOB_FAILED, publicIssueFor(ExportFailure.VERIFICATION_MISMATCH))
         assertEquals(PublicIssue.SOURCE_REFUSED, publicIssueFor(ExportFailure.SOURCE_REFUSED))
@@ -306,11 +313,13 @@ class UiMappingTest {
         val whole = SiteCard.parse(JSONObject("""{"ok":true,"result":{"cards":[{"site":"tapas","name":"Tapas","title":"t",
             "state":"Finished","appearance":"complete","rows":[],"pill":"Done","tone":"success","status":"Could not refresh.",
             "status_error":true,"action":"go","action_text":"Start","action_enabled":true,"signout":true,"signout_enabled":true,
-            "speed":"slow","speed_enabled":true,"speeds":[{"key":"slow","label":"Slow"}],"selection":"Download: All types"}]}}"""))
+            "speed":"slow","speed_enabled":true,"speeds":[{"key":"slow","label":"Slow"}],"selection":"Download: All types",
+            "chosen":"Chosen to download: all 3 series in your lists","left_out":"Not shown: 2 series"}]}}"""))
         assertEquals(listOf(SiteCard("tapas", "Tapas", "t", "Finished", "complete", "", emptyList(), pill = "Done", tone = "success",
             status = "Could not refresh.", statusError = true, action = "go", actionText = "Start", actionEnabled = true,
             signOut = true, signOutEnabled = true, speed = "slow", speedEnabled = true, speeds = listOf(SpeedOption("slow", "Slow")),
-            selection = "Download: All types")), whole)
+            selection = "Download: All types", chosen = "Chosen to download: all 3 series in your lists",
+            leftOut = "Not shown: 2 series")), whole)
         assertNull(SiteCard.parse(JSONObject("""{"ok":false,"result":{"cards":[$card]}}""")))
         assertNull(SiteCard.parse(JSONObject("""{"ok":true,"result":{}}""")))
         assertEquals(emptyList<SiteCard>(), SiteCard.parse(JSONObject("""{"ok":true,"result":{"cards":[]}}""")))

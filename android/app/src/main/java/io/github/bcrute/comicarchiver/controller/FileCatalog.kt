@@ -4,9 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class CatalogQuery(val query: String = "", val location: String = "all", val kind: String = "episodes",
-                        val sort: String = "saved_desc", val offset: Int = 0, val limit: Int = 50) {
+                        val sort: String = "saved_desc", val offset: Int = 0, val limit: Int = 50,
+                        /** One series only, by the name of its folder; null for every series. */
+                        val folder: String? = null) {
     fun json(refresh: Boolean) = JSONObject().put("query", query).put("location", location)
         .put("kind", kind).put("sort", sort).put("offset", offset).put("limit", limit).put("refresh", refresh)
+        .apply { if (folder != null) put("folder", folder) }
 }
 data class CatalogChoice(val key: String, val label: String)
 data class SavedFileItem(val key: String, val series: String, val title: String, val filename: String,
@@ -16,6 +19,22 @@ data class SavedFilePage(val rows: List<SavedFileItem>, val total: Int, val offs
                          val summary: String, val range: String, val notice: String,
                          val locations: List<CatalogChoice>, val kinds: List<CatalogChoice>,
                          val sorts: List<CatalogChoice>, val pageSizes: List<Int>)
+/** One series' saved episode files on this device, first episode first, read when its card in the Library is opened. */
+data class SeriesFiles(val rows: List<SavedFileItem> = emptyList(), val total: Int = 0,
+                       val loading: Boolean = false, val failed: Boolean = false, val loaded: Boolean = false) {
+    /** Whether the series has files after the ones read. */
+    val more: Boolean get() = loaded && rows.size < total
+
+    companion object {
+        /** How many files one reading asks for: the most the file list gives at once. */
+        const val PAGE = 200
+
+        /** What to ask the file list for: this series' episode files on this device, in reading order. */
+        fun query(folder: String, offset: Int = 0) = CatalogQuery(location = "device", kind = "episodes",
+            sort = "series", offset = offset, limit = PAGE, folder = folder)
+    }
+}
+
 data class CatalogState(val query: CatalogQuery = CatalogQuery(), val page: SavedFilePage? = null,
                         val loading: Boolean = false, val error: String? = null,
                         val openingId: String? = null, val feedback: String? = null,

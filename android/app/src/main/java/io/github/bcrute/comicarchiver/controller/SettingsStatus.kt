@@ -29,7 +29,8 @@ object SettingsStatus {
             if (rows.length() == 0) emptyList() else typeChoices(rows) ?: return null
         } ?: emptyList()
         if (extras.any { extra -> types.any { it.key == extra.key } }) return null
-        return DownloadSettings(wifiOnly, speed, speeds, connection, metered, allowed, types, extras)
+        val thorough = if (value.has("thorough_ownership")) value.opt("thorough_ownership") as? Boolean ?: return null else null
+        return DownloadSettings(wifiOnly, speed, speeds, connection, metered, allowed, types, extras, thorough)
     }
 
     /** Null when a row cannot be read: a choice that is not known is never shown as made. */

@@ -24,6 +24,7 @@ import io.github.bcrute.comicarchiver.controller.DownloadState
 import io.github.bcrute.comicarchiver.controller.SignInState
 import io.github.bcrute.comicarchiver.export.FileJournalStore
 import io.github.bcrute.comicarchiver.export.ExportManifestParser
+import io.github.bcrute.comicarchiver.export.FolderCopyPhase
 import io.github.bcrute.comicarchiver.export.JournalState
 import io.github.bcrute.comicarchiver.ui.ExportPhaseUi
 import io.github.bcrute.comicarchiver.runtime.WorkingLibraryPhase
@@ -289,6 +290,18 @@ class BetaJourneyTest {
         assertTrue(app.contentResolver.persistedUriPermissions.any { it.uri.toString() == uri && it.isReadPermission && it.isWritePermission })
     }
 
+    private fun enableComicsFolder(count: Int, fromLibrary: Boolean = false) {
+        if (!fromLibrary) openSetting("Comics folder")
+        click("Choose folder")
+        documents()
+        await("folder copy preview") { device.hasObject(By.textStartsWith("Local archives to copy: $count (")) }
+        assertTrue(device.takeScreenshot(evidence.resolve("comics-folder-preview.png")))
+        click("Continue to folder picker")
+        openFixtureRoot()
+        nativeClick(By.text(Pattern.compile("(?i)(use this folder|select)")), "Use this Comics folder")
+        clickIfPresent(By.text(Pattern.compile("(?i)allow")), 2_000)
+    }
+
     /** Real system picker -> read-only capture -> JNI/shared verifier -> held root switch, with test-owned data. */
     private fun verifyWorkingLibraryChange(stopped: DownloadState): JSONObject {
         val original = app.workspace
@@ -511,6 +524,235 @@ class BetaJourneyTest {
         }
     }
 
+    @Test fun ownershipChecksAndKnownDownloadsHaveSeparateEstimates() {
+        FixtureSafety.requireEmulator()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            click("Sign in to Tapas")
+            nativeClick(By.text("Sign in to fixture"), "Fixture sign-in", 20_000)
+            val controller = app.controller
+            await("signed in and settings ready") {
+                controller.state.value.signIn is SignInState.SignedIn && controller.state.value.settings != null &&
+                    !controller.state.value.settingsBusy && !controller.state.value.siteBusy
+            }
+            app.fixture().callAttr("seed_remaining_work", app.workspace.root.absolutePath)
+            val paid = mapOf("bought" to true, "free" to false, "limited" to false, "unclassified" to false)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { controller.setDownloadTypes(paid) }
+            await("paid alone saved") {
+                !controller.state.value.settingsBusy &&
+                    controller.state.value.settings?.downloadTypes?.associate { it.key to it.chosen } == paid
+            }
+            await("measured queue on the Tapas card") {
+                controller.state.value.siteCards.firstOrNull { it.site == "tapas" }?.work?.let {
+                    it.check == "618 series to check" && it.checkTime == "~2 hr" &&
+                        it.save == "8,824 episodes to save" && it.saveTime == "~18 hr" && it.space == "~176 GB"
+                } == true
+            }
+            click(By.textContains("~176 GB"), "space for known episodes")
+            assertTrue(device.takeScreenshot(evidence.resolve("remaining-downloads.png")))
+            click(By.textContains("No picks needed."), "automatic ownership selection")
+            assertTrue(device.hasObject(By.textContains("Search all 619 series for unlocks")))
+            assertTrue(device.takeScreenshot(evidence.resolve("paid-scope-files.png")))
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { controller.listPreference("tapas", "list") }
+            await("only checks shown in list mode") {
+                controller.state.value.siteCards.firstOrNull { it.site == "tapas" }?.let {
+                    it.listOnly && it.work?.let { work -> work.checkTime == "~2 hr" && work.save.isEmpty() && work.space.isEmpty() } == true
+                } == true
+            }
+            click(By.textContains("Choose Episode files to save them automatically."), "ownership listing only")
+            assertTrue(device.takeScreenshot(evidence.resolve("paid-scope-list.png")))
+            // Return to the estimates above the selection after capturing the lower half of the card.
+            device.findObjects(By.scrollable(true)).maxByOrNull { it.visibleBounds.height() }?.scroll(Direction.UP, 1f)
+            click(By.textContains("618 series to check"), "remaining checks")
+            assertFalse(device.hasObject(By.textContains("~176 GB")))
+            assertTrue(device.takeScreenshot(evidence.resolve("remaining-list-only.png")))
+            assertEquals(0, observe().getInt("asset_requests"))
+        }
+    }
+
+    @Test fun listPaidEpisodeThenSaveOneArchive() = savePaidEpisode(chooseFolder = false)
+
+    @Test fun chooseFolderInAnEmptyLibraryThenSaveAnUnlistedPurchase() = savePaidEpisode(chooseFolder = true)
+
+    private fun savePaidEpisode(chooseFolder: Boolean) {
+        FixtureSafety.requireEmulator()
+        app.fixture().callAttr("enable_paid_history", true)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val controller = app.controller
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            fun card() = controller.state.value.siteCards.firstOrNull { it.site == "tapas" }
+            await("fresh signed-out workspace") { !controller.state.value.siteBusy &&
+                controller.state.value.signIn == SignInState.SignedOut }
+            click("Library")
+            if (chooseFolder) {
+                assertTrue(archives().isEmpty())
+                enableComicsFolder(0, fromLibrary = true)
+                await("empty folder enabled") { app.comicsFolder(app.currentLibraryId).state.value.phase == FolderCopyPhase.VERIFIED }
+                assertEquals(0, documents().getInt("file_count"))
+                assertEquals(0, observe().getInt("asset_requests"))
+            } else click("Not now")
+            click("Downloads")
+            click("Sign in to Tapas")
+            nativeClick(By.text("Sign in to fixture"), "Fixture sign-in", 20_000)
+            await("fixture sign-in") { controller.state.value.signIn is SignInState.SignedIn }
+            allowFixtureConnectionIfHeld()
+            val paid = mapOf("bought" to true, "free" to false, "limited" to false, "unclassified" to false)
+            instrumentation.runOnMainSync { controller.setDownloadTypes(paid) }
+            await("paid alone defaults to thorough") {
+                val settings = controller.state.value.settings
+                !controller.state.value.settingsBusy && settings?.thoroughOwnership == true &&
+                    settings.downloadTypes.associate { it.key to it.chosen } == paid
+            }
+            click(By.res("card-types-tapas"), "Tapas download choices")
+            click("Download settings…")
+            click(By.desc("Thorough ownership check"), "recommended ownership checkbox") { checkbox ->
+                assertTrue("The recommended choice must start checked", checkbox.isChecked)
+            }
+            click(if (chooseFolder) "Cancel" else "Save choices")
+            await("saved ownership choice") {
+                val settings = controller.state.value.settings
+                !controller.state.value.settingsBusy && settings != null && settings.thoroughOwnership == chooseFolder &&
+                    settings.downloadTypes.associate { it.key to it.chosen } == paid
+            }
+            instrumentation.runOnMainSync { controller.listPreference("tapas", "list") }
+            await("list mode") { card()?.listOnly == true && !controller.state.value.settingsBusy }
+            startSaving()
+            await("paid list ready", 180_000) { card()?.let { it.hasEpisodes && it.download == "stopped" } == true }
+            assertTrue(archives().isEmpty())
+            val discovered = upgradeInventory()
+            assertTrue(discovered.has("9100"))
+            assertEquals("Only the thorough scan should discover the comic outside history",
+                chooseFolder, discovered.has("9001"))
+            val series = if (chooseFolder) "1001" else "2002"
+            val episode = if (chooseFolder) "9001" else "9100"
+            instrumentation.runOnMainSync { controller.chooseComics(false, "tapas") }
+            await("all episodes deselected") { !controller.state.value.settingsBusy &&
+                !app.fixture().callAttr("upgrade_selected", app.workspace.root.absolutePath, "2002").toBoolean() }
+            instrumentation.runOnMainSync { controller.chooseComics(true, "tapas", series, episode) }
+            await("episode selection saved") { !controller.state.value.settingsBusy && controller.state.value.notice == null }
+            instrumentation.runOnMainSync { controller.listPreference("tapas", "files") }
+            if (chooseFolder) app.fixture().callAttr("release_transfer")
+            await("file mode") { card()?.listOnly == false && !controller.state.value.settingsBusy }
+            startSaving()
+            await("single paid archive saved", 180_000) { exportableCount() == 1 }
+            assertEquals(if (chooseFolder) "cbz" else "epub", archives().single().extension)
+            val privateFiles = originals()
+            val proof = JSONObject().put("files", privateFiles)
+            if (chooseFolder) {
+                await("first download verified in the chosen folder", 120_000) {
+                    matchingCopy(privateFiles.getJSONObject(0)) != null
+                }
+                proof.put("copyId", matchingCopy(privateFiles.getJSONObject(0)))
+            }
+            save("paid-original.json", proof)
+        }
+    }
+
+    private fun matchingCopy(original: JSONObject): String? {
+        if (app.comicsFolder(app.currentLibraryId).state.value.phase != FolderCopyPhase.VERIFIED) return null
+        val copies = JSONArray(documents().getString("files"))
+        if (copies.length() != 1) return null
+        val copy = copies.getJSONObject(0)
+        return copy.getString("id").takeIf {
+            copy.getLong("bytes") == original.getLong("bytes") && copy.getString("sha256") == original.getString("sha256")
+        }
+    }
+
+    @Test fun optedInFolderSurvivesColdStartAndRecoversItsOriginalDocument() {
+        FixtureSafety.requireEmulator()
+        val before = JSONObject(evidence.resolve("paid-original.json").readText())
+        assertEquals(FixtureSafety.runToken, before.getString("run_token"))
+        val originals = before.getJSONArray("files")
+        val existing = originals.getJSONObject(0)
+        val copyId = before.getString("copyId")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("signed-in library and verified copy restored", 120_000) {
+                app.controller.state.value.signIn is SignInState.SignedIn &&
+                    app.controller.state.value.settings?.thoroughOwnership == true && matchingCopy(existing) == copyId
+            }
+            val grant = app.contentResolver.persistedUriPermissions.single { it.isWritePermission }
+            app.contentResolver.releasePersistableUriPermission(grant.uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            click("Library")
+            await("lost grant visible in Library", 120_000) {
+                device.hasObject(By.textStartsWith("Choose the folder again"))
+            }
+            sameOriginals(originals)
+            enableComicsFolder(1, fromLibrary = true)
+            await("same document verified after re-pick", 60_000) { matchingCopy(existing) == copyId }
+            sameOriginals(originals)
+            assertEquals(0, observe().getInt("asset_requests"))
+            save("folder-recovery.json", JSONObject().put("same_document_and_bytes", true)
+                .put("count", 1).put("bytes", existing.getLong("bytes")).put("sha256", existing.getString("sha256")))
+        }
+    }
+
+    @Test fun paidEpisodeRemainsSingleAfterColdStart() {
+        FixtureSafety.requireEmulator()
+        val saved = JSONObject(evidence.resolve("paid-original.json").readText()).getJSONArray("files")
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("signed-in library restored") { !app.controller.state.value.siteBusy &&
+                app.controller.state.value.signIn is SignInState.SignedIn }
+            click("Library")
+            assertFalse(device.wait(Until.hasObject(By.text("Not now")), 1500))
+            assertFalse(app.comicsFolder(app.currentLibraryId).state.value.enabled)
+            await("explicit ownership opt-out restored") { app.controller.state.value.settings?.thoroughOwnership == false }
+            assertEquals(1, exportableCount())
+            assertEquals(1, archives().size)
+            sameOriginals(saved)
+            assertEquals(0, observe().getInt("asset_requests"))
+        }
+    }
+
+    /** Run after the previous build saved its history-only EPUB and the host updated both APKs in place. */
+    @Test fun existingPaidOnlyLibraryFindsAnUnlistedPurchaseAfterUpdate() = verifyPaidLibraryUpdate(thorough = true)
+
+    @Test fun existingExplicitOptOutStillUsesHistoryAfterUpdate() = verifyPaidLibraryUpdate(thorough = false)
+
+    private fun verifyPaidLibraryUpdate(thorough: Boolean) {
+        FixtureSafety.requireEmulator()
+        val proof = JSONObject(evidence.resolve("paid-original.json").readText())
+        assertEquals(FixtureSafety.runToken, proof.getString("run_token"))
+        val original = proof.getJSONArray("files")
+        app.fixture().callAttr("enable_paid_history", true)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val controller = app.controller
+            await("upgraded paid-only selection and ownership preference") {
+                val settings = controller.state.value.settings
+                controller.state.value.signIn is SignInState.SignedIn && settings != null && settings.thoroughOwnership == thorough &&
+                    settings.downloadTypes.filter { it.chosen }.map { it.key } == listOf("bought")
+            }
+            click(By.res("card-types-tapas"), "upgraded Tapas download choices")
+            click("Download settings…")
+            click(By.desc("Thorough ownership check"), "upgraded ownership checkbox") { assertEquals(thorough, it.isChecked) }
+            click("Cancel")
+            sameOriginals(original)
+            assertEquals(1, exportableCount())
+            assertEquals(0, observe().getInt("asset_requests"))
+            assertFalse(app.comicsFolder(app.currentLibraryId).state.value.enabled)
+            assertFalse(upgradeInventory().has("9001"))
+            // The older fixture saved precisely one chosen episode. Check it survived the update
+            // before allowing discovery, which in list-only mode does not acquire files.
+            val selected = app.fixture().callAttr("upgrade_selected", app.workspace.root.absolutePath, "1001").toBoolean()
+            assertFalse(selected)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { controller.listPreference("tapas", "list") }
+            await("upgraded library in list-only mode") {
+                controller.state.value.siteCards.any { it.site == "tapas" && it.listOnly } && !controller.state.value.settingsBusy
+            }
+            startSaving()
+            await("paid-only list finished after the upgrade", 180_000) {
+                observe().getInt("purchase_history_pages") > 0 &&
+                    controller.state.value.siteCards.any { it.site == "tapas" && it.hasEpisodes && it.download == "stopped" }
+            }
+            val inventory = upgradeInventory()
+            assertTrue(inventory.has("9100"))
+            assertEquals(thorough, inventory.has("9001"))
+            sameOriginals(original)
+            assertEquals(0, observe().getInt("asset_requests"))
+            save("paid-upgrade-result.json", JSONObject().put("private_sha256", original.getJSONObject(0).getString("sha256"))
+                .put("thorough", thorough).put("new_episode_observed", inventory.has("9001")))
+        }
+    }
+
     @Test fun prepareTransferAndWaitForHostStop() {
         FixtureSafety.requireEmulator()
         // The existing native gate executes this required browser boundary too;
@@ -640,6 +882,25 @@ class BetaJourneyTest {
             assertEquals(0, observe().getInt("asset_requests"))
             assertEquals(stopped, app.controller.state.value.download)
             assertTrue(device.takeScreenshot(evidence.resolve("recovered.png")))
+            // Opting into a manual export's folder verifies its documents without adding another copy.
+            val folder = app.comicsFolder(app.currentLibraryId)
+            assertFalse(folder.state.value.enabled)
+            enableComicsFolder(expected.length())
+            await("verified automatic copies in existing export folder", 60_000) {
+                folder.state.value.phase == io.github.bcrute.comicarchiver.export.FolderCopyPhase.VERIFIED
+            }
+            fun exportedFiles() = JSONArray(documents().getString("files"))
+            fun identities(rows: JSONArray) = (0 until rows.length()).map { index ->
+                val file = rows.getJSONObject(index)
+                file.getString("id") to file.getString("sha256")
+            }.sortedBy { it.first }
+            assertEquals(identities(target), identities(exportedFiles()))
+            click("Turn off copies")
+            assertFalse(folder.state.value.enabled)
+            assertEquals(identities(target), identities(exportedFiles()))
+            sameOriginals(expected)
+            assertEquals(0, observe().getInt("asset_requests"))
+            click("Library")
             val libraryProof = verifyWorkingLibraryChange(stopped)
             save("result.json", JSONObject().put("phase", "recovered").put("held_without_go", true)
                 .put("originals_unchanged", true).put("same_partial_document_recovered", true)
@@ -729,6 +990,32 @@ class BetaJourneyTest {
             assertEquals(download, app.controller.state.value.download)
             assertEquals(0, observe().getInt("asset_requests"))
             assertTrue(device.takeScreenshot(evidence.resolve("upgrade-held.png")))
+            val folder = app.comicsFolder(app.currentLibraryId)
+            assertFalse(folder.state.value.enabled)
+            click("Library")
+            click("Choose folder")
+            await("preview of existing archives") { device.hasObject(By.textStartsWith("Local archives to copy: ${saved.length()} (")) }
+            click("Continue to folder picker")
+            await("folder picker before cancel") { device.hasObject(By.pkg(Pattern.compile("com\\.(?:android|google\\.android)\\.documentsui"))) }
+            device.pressBack()
+            assertFalse(folder.state.value.enabled)
+            click("Not now")
+            enableComicsFolder(saved.length())
+            fun verifiedCopies(rows: JSONArray): Boolean {
+                if (folder.state.value.phase != io.github.bcrute.comicarchiver.export.FolderCopyPhase.VERIFIED) return false
+                val copies = JSONArray(documents().getString("files"))
+                return (0 until rows.length()).all { i ->
+                    val original = rows.getJSONObject(i)
+                    (0 until copies.length()).any { j ->
+                        val copy = copies.getJSONObject(j)
+                        copy.getLong("bytes") == original.getLong("bytes") && copy.getString("sha256") == original.getString("sha256")
+                    }
+                }
+            }
+            await("backfilled folder bytes", 60_000) { verifiedCopies(saved) }
+            sameOriginals(saved)
+            assertEquals(download, app.controller.state.value.download)
+            assertEquals(0, observe().getInt("asset_requests"))
             stage("upgrade_stopped_and_selection_preserved")
             app.fixture().callAttr("set_upgrade_pending", false)
             InstrumentationRegistry.getInstrumentation().runOnMainSync { app.controller.go() }
@@ -739,11 +1026,48 @@ class BetaJourneyTest {
             for (i in 0 until saved.length()) {
                 assertTrue((0 until after.length()).any { after.getJSONObject(it).toString() == saved.getJSONObject(i).toString() })
             }
+            await("new download copied automatically", 120_000) { verifiedCopies(after) }
+            click("Turn off copies")
+            assertFalse(folder.state.value.enabled)
+            sameOriginals(after)
             save("upgrade-result.json", JSONObject()
                 .put("preserved_archives", saved.length())
+                .put("automatic_folder_copies", after.length())
                 .put("comic_and_novel_choices_verified", true)
                 .put("held_without_requests", true)
                 .put("interrupted_episode_completed_after_continue", true))
+        }
+    }
+}
+
+/** Runs on the older APK. JUnit reflects over every method in this class, so keep its
+ * signatures independent of application classes introduced after the ownership checkbox. */
+@RunWith(AndroidJUnit4::class)
+class PreviousOwnershipPreferenceTest {
+    private fun await(label: String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 90_000
+        while (!condition()) {
+            assertTrue(label, SystemClock.elapsedRealtime() < deadline)
+            SystemClock.sleep(100)
+        }
+    }
+
+    /** Exercises the prior checkbox build's actual durable opt-out while it is still installed. */
+    @Test fun saveExplicitOwnershipOptOutBeforeUpdate() {
+        FixtureSafety.requireEmulator()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val controller = ApplicationProvider.getApplicationContext<BetaTestApplication>().controller
+            await("older build with paid only") {
+                controller.state.value.signIn is SignInState.SignedIn &&
+                    controller.state.value.settings?.downloadTypes?.filter { it.chosen }?.map { it.key } == listOf("bought")
+            }
+            val paid = controller.state.value.settings!!.downloadTypes.associate { it.key to it.chosen }
+            for (on in listOf(true, false)) {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync { controller.setDownloadTypes(paid + ("thorough_ownership" to on)) }
+                await("prior build saved ownership preference $on") {
+                    !controller.state.value.settingsBusy && controller.state.value.settings?.thoroughOwnership == on
+                }
+            }
         }
     }
 }

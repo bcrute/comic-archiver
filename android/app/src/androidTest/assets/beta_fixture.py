@@ -363,6 +363,7 @@ def observation():
                            'locked_reader_requested': any(path == '/episode/9003' for host, path, query in _requests),
                            'subscribed_pages': sorted({query for host, path, query in _requests
                                                        if path == '/reading-list' and 'SUBSCRIBED' in query}),
+                           'purchase_history_pages': sum(path == '/profile/transactions' for _, path, _ in _requests),
                            'recent_pages': sorted({query for host, path, query in _requests
                                                    if path == '/reading-list' and 'RECENT' in query}),
                            'free_pages': sorted({query for host, path, query in _requests
@@ -415,6 +416,25 @@ def upgrade_inventory(root):
         rows = dict(inventory.db.execute('SELECT id,status FROM episodes ORDER BY id'))
     return json.dumps(rows)
 
+
+
+def seed_remaining_work(root):
+    """A known queue plus independently unchecked series for the dashboard layout journey."""
+    from pathlib import Path
+    from comic_archive import estimate, sites
+    from comic_archive.inventory import Inventory
+    from comic_archive.locking import wait_for_library
+
+    library = Path(root) / 'Library'
+    with wait_for_library(library, 30), Inventory(library) as inventory:
+        for index in range(618):
+            inventory.observe(str(3000 + index), 'Unchecked', [], 'subscribed')
+        inventory.observe('1001', 'Known purchases', [
+            {'id': str(20000 + i), 'order': i + 1, 'title': 'Purchased episode', 'access_state': sites.DEFAULT.unlocked}
+            for i in range(8824)], 'episode_check')
+        inventory.record_series_scan('1001')
+        estimate.record_duration(inventory.db, 'check', 12)
+        estimate.record_duration(inventory.db, 'save', 7.4)
 
 
 def seed_upgrade_episode(root):

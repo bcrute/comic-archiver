@@ -249,6 +249,57 @@ class SavedLibraryTests(unittest.TestCase):
         self.assertEqual([r['title'] for r in everything[1:3]], ['Episode 1', 'Episode 1'])
         self.assertTrue(all('order' not in r for r in everything))
 
+    def test_one_series_is_listed_by_its_folder_alone_whatever_its_title_shares_with_others(self):
+        # Three folders: two series with the very same title, and one whose title contains it.
+        self.episode(2); self.episode(1)
+        for name, title in (('series two', self.series['title']), ('longer', self.series['title'] + ' Returns')):
+            other = self.workspace.library/name; other.mkdir()
+            (other/'series.json').write_text(json.dumps({'title': title}))
+            (other/'e.cbz').write_bytes(b'SAVED_ARCHIVE_FIXTURE')
+            (other/'e.json').write_text(json.dumps({'title': 'Of ' + name, 'format': 'cbz'}))
+        # The title finds all three series; the folder finds its own files only, in their order.
+        self.assertEqual(len(self.rows(kind='episodes', query=self.series['title'])), 4)
+        own = self.rows(kind='episodes', sort='series', folder='series')
+        self.assertEqual([r['filename'] for r in own], ['episode-001.cbz', 'episode-002.cbz'])
+        self.assertEqual([r['title'] for r in self.rows(kind='episodes', folder='series two')], ['Of series two'])
+        # Its own details and cover belong to it too, and the other filters still apply with it.
+        self.assertEqual({r['kind'] for r in self.rows(folder='series two')}, {'series_metadata', 'cbz', 'episode_metadata'})
+        self.assertEqual(self.rows(kind='episodes', folder='series', query='chapter 2')[0]['filename'], 'episode-002.cbz')
+        page = self.catalog.page(self.workspace, False, kind='episodes', sort='series', folder='series', limit=1, offset=1)
+        self.assertEqual((page['total'], [r['filename'] for r in page['files']]), (2, ['episode-002.cbz']))
+        # A name no folder has lists nothing: part of a name, another case and a title are not a match.
+        for folder in ('serie', 'Series', 'series ', self.series['title'], 'missing'):
+            with self.subTest(folder=folder):
+                self.assertEqual(self.rows(folder=folder), [])
+        # The name only chooses; it is not sent with the rows.
+        self.assertTrue(all('folder' not in r for r in self.rows(folder='series') + self.rows()))
+
+    def test_a_cloud_copy_is_listed_with_the_series_of_its_folder(self):
+        archive, value = self.episode(1)
+        self.cloud_copy(archive, value); archive.unlink()
+        other = self.workspace.library/'other'; other.mkdir()
+        (other/'series.json').write_text(json.dumps({'title': 'Other'}))
+        (other/'e.cbz').write_bytes(b'SAVED_ARCHIVE_FIXTURE')
+        (other/'e.json').write_text(json.dumps({'title': 'Elsewhere', 'format': 'cbz'}))
+        copies = self.rows(local=True, folder='series', location='b2')
+        self.assertEqual(sorted(r['kind'] for r in copies), ['cbz', 'episode_metadata', 'series_metadata'])
+        self.assertEqual(self.rows(local=True, folder='other', location='b2'), [])
+        # On this device the first series has no episode file left; the other has its one.
+        self.assertEqual(self.rows(local=True, folder='series', location='device', kind='episodes'), [])
+        self.assertEqual([r['title'] for r in self.rows(local=True, folder='other', location='device', kind='episodes')],
+                         ['Elsewhere'])
+
+    def test_the_folder_of_one_series_is_asked_for_by_a_plain_name_only(self):
+        self.assertNotIn('folder', options('q=hello'))
+        self.assertEqual(options('folder=My+series+%282%29&kind=episodes&sort=series')['folder'], 'My series (2)')
+        self.assertEqual(options('folder=' + 'x' * 255)['folder'], 'x' * 255)
+        every = 'folder=a&location=device&q=b&kind=episodes&sort=series&offset=0&limit=200&summary=0&refresh=1'
+        self.assertEqual(options(every), dict(location='device', query='b', kind='episodes', sort='series', offset=0,
+                                              limit=200, summary=False, refresh=True, folder='a'))
+        for query in ('folder=', 'folder=.hidden', 'folder=..', 'folder=a%2Fb', 'folder=a%5Cb', 'folder=a%00b',
+                      'folder=' + 'x' * 256, 'folder=a&folder=b', 'folder=%2Fabsolute'):
+            with self.subTest(query=query), self.assertRaises(ArchiveError): options(query)
+
     def test_episodes_without_a_usable_export_id_or_receipt_are_listed_locally_and_never_matched_to_a_cloud_copy(self):
         archive, value = self.episode(1); receipt = self.cloud_copy(archive, value)
         sidecar = archive.with_suffix('.json')

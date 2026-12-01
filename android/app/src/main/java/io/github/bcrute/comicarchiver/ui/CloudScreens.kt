@@ -66,6 +66,7 @@ fun SettingsPages(state: AppState, onTheme: (AppTheme) -> Unit, onWifiOnly: (Boo
                   onCloudRefresh: () -> Unit, onCloudAction: (CloudRequest) -> Unit,
                   workingLibraries: WorkingLibrariesState = WorkingLibrariesState(),
                   workingLibraryActions: WorkingLibraryActions = WorkingLibraryActions(),
+                  comicsFolder: @Composable () -> Unit = {},
                   selectedPage: String? = null, onPageSelected: (String) -> Unit = {},
                   compactEditing: Boolean = false, onOpenCatalog: (String) -> Unit = {},
                   onAbout: () -> Unit = {}, onSupport: () -> Unit = {}, onAccount: () -> Unit = {},
@@ -87,6 +88,7 @@ fun SettingsPages(state: AppState, onTheme: (AppTheme) -> Unit, onWifiOnly: (Boo
                 Text(say("cloud.make_saving_fit_your_setup"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SettingsDestination(say("cloud.download_preferences"), say("cloud.connection_speed_and_appearance")) { choose("Downloads") }
                 SettingsDestination("Storage & destination", say("cloud.choose_where_new_episodes_are_saved")) { choose("Storage") }
+                SettingsDestination(say("library.comics_folder"), say("library.folder_settings")) { choose("Comics folder") }
                 SettingsDestination(say("cloud.backblaze_b2"), say("cloud.connect_your_own_bucket_or_reuse")) { choose("B2 setup") }
                 if (workingLibraries.enabled) SettingsDestination(say("cloud.working_libraries"), say("cloud.switch_import_or_name_a_library")) { choose("Libraries") }
                 SettingsDestination(say("app.support"), say("support.need_help_email_with_the_log"), onSupport)
@@ -107,6 +109,7 @@ fun SettingsPages(state: AppState, onTheme: (AppTheme) -> Unit, onWifiOnly: (Boo
         }
         if (!compactEditing) TextButton(onClick = { choose("Overview") }) { Text(say("app.all_settings")) }
         when (page) {
+            "Comics folder" -> Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { comicsFolder() }
             "Libraries" -> WorkingLibrariesScreen(workingLibraries, workingLibraryActions)
             "Downloads" -> SettingsScreen(state.settings, state.settingsBusy || state.siteBusy || state.libraryBusy || state.signOutPending || !state.workspaceReady,
                 state.download is DownloadState.Running || state.download is DownloadState.Planning,

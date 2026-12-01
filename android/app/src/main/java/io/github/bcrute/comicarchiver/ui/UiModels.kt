@@ -1,6 +1,7 @@
 package io.github.bcrute.comicarchiver.ui
 
 import io.github.bcrute.comicarchiver.export.ExportSummary
+import io.github.bcrute.comicarchiver.controller.CardWork
 import io.github.bcrute.comicarchiver.controller.SpeedOption
 
 /**
@@ -78,6 +79,10 @@ data class SiteCardUi(
     val speedEnabled: Boolean,
     val speeds: List<SpeedOption>,
     val listOnly: Boolean = false, val hasEpisodes: Boolean = false, val hasList: Boolean = false,
+    /** Which series the site downloads, said on the card beside the button that changes it; blank to say nothing. */
+    val chosen: String = "",
+    val work: CardWork? = null,
+    val selectionNote: String = "",
     val details: String = "",
     val canRetryHistory: Boolean = false,
     val unsupportedOffset: Int? = null,
@@ -104,6 +109,8 @@ data class LibrarySeriesUi(
     val formatLabel: String,
     val episodeCount: Int,
     val savedCount: Int,
+    /** The series' folder in the library: one card each, and what its files are read by. */
+    val folder: String = seriesId,
 )
 
 /** Where the export panel stands. No phase here means success on its own. */

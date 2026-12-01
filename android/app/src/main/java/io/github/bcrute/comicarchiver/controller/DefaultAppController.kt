@@ -678,7 +678,9 @@ class DefaultAppController(
                         _state.value = before.copy(download = if (leftSaving) before.download else DownloadState.Held,
                             siteBusy = false,
                             workspaceReady = workspaceReady, signIn = engine.state.value, notice = failure,
-                            catalog = before.catalog.copy(loading = false, openingId = null))
+                            catalog = before.catalog.copy(loading = false, openingId = null),
+                            // An answer on its way when the switch began was dropped with it.
+                            seriesFiles = before.seriesFiles.mapValues { it.value.copy(loading = false) })
                         if (workspaceReady && coreChanged) signInWebView?.let(engine::restoreSignIn)
                     }
                     if (version == siteVersion) _state.value = _state.value.copy(siteBusy = false)
@@ -985,6 +987,45 @@ class DefaultAppController(
         }
     }
 
+    override fun loadSeriesFiles(folder: String, more: Boolean) = readSeriesFiles(folder, more, refresh = false)
+
+    /** One reading of a series' files. [refresh] reads the files themselves instead of the file list's short memory. */
+    private fun readSeriesFiles(folder: String, more: Boolean, refresh: Boolean) {
+        if (_state.value.siteBusy || !workspaceReady) return
+        val before = _state.value.seriesFiles[folder] ?: SeriesFiles()
+        if (before.loading || (more && !before.more)) return
+        val target = location; val site = siteVersion
+        val offset = if (more) before.rows.size else 0
+        _state.value = _state.value.copy(seriesFiles = _state.value.seriesFiles +
+            (folder to before.copy(loading = true, failed = false)))
+        scope.launch(Dispatchers.IO) {
+            val page = try {
+                FileCatalog.parse(bridge.dispatch("file_catalog", JSONObject().put("root", target.root.absolutePath)
+                    .put("options", SeriesFiles.query(folder, offset).json(refresh)).toString()))
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (_: Exception) { null }
+            withContext(Dispatchers.Main) {
+                if (!current(target, site)) return@withContext
+                // Rows already shown stay when a later reading fails.
+                val read = when {
+                    page == null -> before.copy(loading = false, failed = true)
+                    more && page.offset == offset -> SeriesFiles(before.rows + page.rows, page.total, loaded = true)
+                    more -> before.copy(loading = false)
+                    else -> SeriesFiles(page.rows, page.total, loaded = true)
+                }
+                _state.value = _state.value.copy(seriesFiles = _state.value.seriesFiles + (folder to read))
+                if (page == null) return@withContext
+                // Fewer files than were read before: the next ones no longer start there, so read from the first.
+                if (more && page.offset != offset) readSeriesFiles(folder, more = false, refresh = true)
+                // The card says how many files the series has. A list that says otherwise came from the file
+                // list's short memory: read the files themselves, once.
+                val saved = _state.value.library.firstOrNull { it.folder == folder }?.savedCount
+                if (!more && !refresh && saved != null && saved != page.total)
+                    readSeriesFiles(folder, more = false, refresh = true)
+            }
+        }
+    }
+
     override fun openSavedFile(id: String) {
         if (_state.value.siteBusy || !workspaceReady) return
         val target = location; val version = siteVersion
@@ -1233,11 +1274,13 @@ class DefaultAppController(
                        else LibraryKind.COMIC,
                 episodeCount = item.optInt("episodeCount", 0),
                 savedCount = item.optInt("savedCount", 0),
+                folder = item.optString("folder").ifEmpty { item.optString("seriesId") },
             )
         }
         withContext(Dispatchers.Main) {
             if (!current(target, version)) return@withContext
             _state.value = _state.value.copy(library = library)
+            context.app.comicsFolder(target.libraryId).refresh()
         }
         return true
     }

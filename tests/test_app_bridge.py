@@ -606,6 +606,13 @@ class BridgeLifecycleTests(unittest.TestCase):
         self.assertEqual({item["key"]: item["chosen"] for item in changed["result"]["download_types"]}, chosen)
         workspace = Workspace(id="default", root=self.root)
         self.assertEqual(account_ui.download_types(workspace), chosen)
+        self.assertTrue(changed["result"]["thorough_ownership"])
+        thorough = chosen | {"limited": False, "thorough_ownership": True}
+        changed = self.call("configure_settings", {"root": str(self.root), "download_types": thorough})
+        self.assertTrue(changed["result"]["thorough_ownership"])
+        self.assertEqual(account_ui.download_types(workspace), thorough)
+        chosen = chosen | {"thorough_ownership": False}
+        self.call("configure_settings", {"root": str(self.root), "download_types": chosen})
         # The extras the site shows come after them, as on the desktop, each off until chosen with the types.
         from comic_archive import extras
         self.assertEqual(changed["result"]["download_extras"],
@@ -616,6 +623,7 @@ class BridgeLifecycleTests(unittest.TestCase):
         self.assertEqual({item["key"]: item["chosen"] for item in changed["result"]["download_extras"]},
                          dict.fromkeys(extras.offered("tapas"), False) | {"music": True})
         self.assertEqual(account_ui.download_types(workspace), chosen)
+        self.assertFalse(changed["result"]["thorough_ownership"])
         # Nothing at all, a missing type or a word in place of yes or no is refused, and nothing is written.
         for bad in (dict.fromkeys(chosen, False), {"bought": True}, chosen | {"free": "no"}, "all"):
             with self.subTest(bad=bad):
@@ -670,10 +678,64 @@ class BridgeLifecycleTests(unittest.TestCase):
         value = self.call("library_listing", {"root": str(self.root)})
         self.assertTrue(value["ok"], value)
         self.assertEqual(value["result"], [
-            {"seriesId": "123", "title": "Sample Comic", "kind": "comic",
+            {"folder": "Sample Comic", "seriesId": "123", "title": "Sample Comic", "kind": "comic",
              "episodeCount": 2, "savedCount": 2},
-            {"seriesId": "999", "title": "Sample Novel", "kind": "novels",
+            {"folder": "Sample Novel", "seriesId": "999", "title": "Sample Novel", "kind": "novels",
              "episodeCount": 1, "savedCount": 1}])
+
+    def test_a_listed_series_opens_to_its_own_files_on_this_device_in_their_order(self):
+        self._export_library()
+        # A second series whose title is the first one's too, and a later episode saved before an earlier one.
+        twin = self.root / "Library" / "Sample Comic (2)"
+        twin.mkdir()
+        (twin / "series.json").write_text(json.dumps({"source_series_id": "124", "title": "Sample Comic"}))
+        for number in (10, 2):
+            (twin / f"part-{number}.cbz").write_bytes(b"twin")
+            (twin / f"part-{number}.json").write_text(json.dumps(
+                {"source": "tapas", "source_series_id": "124", "source_episode_id": str(number), "content_type": "comic",
+                 "format": "cbz", "title": f"Part {number}", "episode_number": number}))
+        listed = self.call("library_listing", {"root": str(self.root)})["result"]
+        self.assertEqual([(entry["folder"], entry["savedCount"]) for entry in listed],
+                         [("Sample Comic", 2), ("Sample Comic (2)", 2), ("Sample Novel", 1)])
+        files = {}
+        for entry in listed:
+            value = self.call("file_catalog", {"root": str(self.root), "options": {
+                "folder": entry["folder"], "location": "device", "kind": "episodes", "sort": "series", "limit": 200}})
+            self.assertTrue(value["ok"], value)
+            # As many files as the series says it has saved.
+            self.assertEqual(value["result"]["total"], entry["savedCount"])
+            files[entry["folder"]] = value["result"]["rows"]
+        self.assertEqual([row["title"] for row in files["Sample Comic (2)"]], ["Part 2", "Part 10"])
+        self.assertEqual(sorted(row["filename"] for row in files["Sample Comic"]), ["episode-1.cbz", "episode-2.tar.zst"])
+        self.assertEqual([row["filename"] for row in files["Sample Novel"]], ["chapter-1.epub"])
+        # A comic or a novel can be handed to a reader; the packed image format cannot.
+        opens = {row["filename"]: row["open"] for rows in files.values() for row in rows}
+        self.assertIsNone(opens.pop("episode-2.tar.zst"))
+        for name, identifier in opens.items():
+            with self.subTest(name):
+                opened = self.call("file_open", {"root": str(self.root), "id": identifier})
+                self.assertTrue(opened["ok"], opened)
+                self.assertTrue(opened["result"]["relpath"].endswith("/" + name))
+        self.assertTrue(all("folder" not in row for rows in files.values() for row in rows))
+
+    def test_one_series_files_are_asked_for_by_a_plain_folder_name_and_never_of_an_opened_folder(self):
+        import tempfile
+        self._export_library()
+        for folder in ("", ".archive-state", "..", "Sample Comic/..", "/Sample Comic", "a\\b", "x" * 256, 7, None, ["Sample Comic"]):
+            with self.subTest(folder=folder):
+                self.assertFalse(self.call("file_catalog", {"root": str(self.root), "options": {"folder": folder}})["ok"])
+        unknown = self.call("file_catalog", {"root": str(self.root), "options": {"folder": "No such series"}})
+        self.assertTrue(unknown["ok"], unknown)
+        self.assertEqual((unknown["result"]["total"], unknown["result"]["rows"]), (0, []))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "catalog.json"
+            path.write_text(json.dumps({"v": 1, "folders": [{"name": "Exported series", "files": [
+                {"key": "a" * 64, "name": "One.epub", "bytes": 100, "modified": None}]}]}))
+            self.assertTrue(self.call("portable_catalog", {"manifest_path": str(path), "options": {"kind": "episodes"}})["ok"])
+            refused = self.call("portable_catalog", {"manifest_path": str(path),
+                                                     "options": {"kind": "episodes", "folder": "Exported series"}})
+            self.assertFalse(refused["ok"])
+            self.assertEqual(refused["code"], "bad_request")
 
     def test_export_manifest_digests_the_originals_and_skips_tar_zst(self):
         self._export_library()
@@ -690,6 +752,22 @@ class BridgeLifecycleTests(unittest.TestCase):
         self.assertEqual(comic["seriesId"], "123")
         self.assertEqual(comic["relpath"], "Sample Comic/episode-1.cbz")
         self.assertRegex(value["result"]["manifest_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_folder_preview_and_incremental_copy_read_only_finished_local_archives(self):
+        from unittest.mock import patch
+        self._export_library()
+        root = {"root": str(self.root)}
+        comic, novel = "Sample Comic/episode-1.cbz", "Sample Novel/chapter-1.epub"
+        with patch.object(app_bridge, "_digest", wraps=app_bridge._digest) as digest:
+            facts = self.call("export_manifest", dict(root, inventory=True))["result"]["files"]
+            self.assertEqual([(path, size) for path, size, modified in facts], [(comic, 4), (novel, 5)])
+            digest.assert_not_called()
+            paths = [novel, "../../outside", "Sample Comic/episode-3.cbz"]
+            entries = self.call("export_manifest", dict(root, paths=paths))["result"]["entries"]
+            self.assertEqual([entry["relpath"] for entry in entries], [novel])
+            digest.assert_called_once_with(self.root / "Library" / novel)
+        self.assertFalse(self.call("export_manifest", dict(root, paths=novel))["ok"])
+        self.assertEqual(self.call("export_manifest", dict(root, paths=[]))["result"]["entries"], [])
 
     def test_file_catalog_matches_the_desktop_catalog_and_core_filter_catalogs(self):
         from unittest.mock import patch

@@ -635,6 +635,9 @@ class Inventory:
                 WHERE e.series_id=s.id AND e.status='unavailable') THEN 1 ELSE 2 END,
                 COALESCE(scans.observed_at,''),s.id''',(started,SET_ASIDE,since[0] if since else ''))
             if row['id'] not in held]
+        from .series_scope import left_out
+        out = left_out(self.db)
+        rows = [row for row in rows if row['id'] not in out]
         if not all_series:
             from .comic_selection import includes, read
             chosen = read(self.db)
@@ -692,9 +695,11 @@ class Inventory:
             return []
         from .comic_selection import includes, read
         chosen = None if all_series else read(self.db)
+        from .series_scope import left_out
+        out = left_out(self.db)
         result=[]
         for row in self.db.execute('SELECT * FROM series_scan_gaps ORDER BY series_id'):
-            if chosen is not None and not includes(chosen, row['series_id']):
+            if row['series_id'] in out or chosen is not None and not includes(chosen, row['series_id']):
                 continue
             if (observed_id(row['series_id']) and row['code']=='unsupported_novel_series'
                     and row['observed_count'] is None and row['reported_count'] is None):
@@ -1061,11 +1066,22 @@ class Inventory:
         since = cycle and (cycle[0] if rules is not None and rules[0] == SCAN_RULES else timestamp())
         from .comic_selection import clause as comic_clause, includes, read as comic_choices
         comics = comic_choices(self.db)
-        series_selection = comic_clause(self.db, 's')
-        gaps=self.scan_gaps(all_series=all_series)
-        held={gap['source_series_id'] for gap in gaps if cycle and gap['observed_at']>=since}
-        remaining = sum(row['id'] not in held and (all_series or includes(comics, row['id'])) for row in self.db.execute('''SELECT s.id FROM series s LEFT JOIN series_scans scans ON scans.series_id=s.id
-            WHERE scans.observed_at IS NULL OR scans.observed_at < ?''',(since,))) if cycle else 0
+        from . import series_scope
+        out = series_scope.left_out(self.db)
+        in_view = series_scope.sql(self.db, 's.id')
+        series_selection = comic_clause(self.db, 's') if in_view == '1' else f"({comic_clause(self.db, 's')}) AND {in_view}"
+        all_gaps = self.scan_gaps(all_series=True)
+        gaps = all_gaps if all_series else [gap for gap in all_gaps if includes(comics, gap['source_series_id'])]
+        held = {gap['source_series_id'] for gap in all_gaps if not cycle or gap['observed_at'] >= since}
+        outstanding = [row[0] for row in self.db.execute("""SELECT s.id FROM series s
+            LEFT JOIN series_scans scans ON scans.series_id=s.id
+            WHERE scans.observed_at IS NULL OR scans.observed_at < ?""", (since or '',))
+            if row[0] not in held and row[0] not in out]
+        from .comic_selection import _episode_table
+        has_episode_picks = _episode_table(self.db) and self.db.execute('SELECT 1 FROM comic_episode_choices LIMIT 1').fetchone()
+        bulk = 'mixed' if comics['exceptions'] or has_episode_picks else 'on' if comics['default'] else 'off'
+        selected_checks = sum(includes(comics, key) for key in outstanding)
+        remaining = (len(outstanding) if all_series else selected_checks) if cycle else 0
         retry = None if all_series else self._completion_retry_candidates()
         if retry is not None:
             remaining = len(retry)
@@ -1092,6 +1108,7 @@ class Inventory:
         freshness['oldest_successful_check']=oldest.isoformat() if oldest else None
         return {"inventory_complete": False, "last_completed_scan": scan[0] if scan else None,
                 'queue_priority':self.queue_priority(),
+                'list_checks_left': len(outstanding), 'file_checks_left': remaining if cycle or retry is not None else selected_checks,
                 'scan_freshness':freshness,
                 'scan_cycle_started':cycle[0] if cycle else None,'scan_remaining_series_count':remaining,
                 'series_scan_gap_count':len(gaps),'series_scan_gaps':gaps,
@@ -1100,8 +1117,11 @@ class Inventory:
                 'series_without_episode_observations_count': self.db.execute('''SELECT COUNT(*) FROM series s
                     WHERE NOT EXISTS (SELECT 1 FROM episodes e WHERE e.series_id=s.id) AND ''' + series_selection).fetchone()[0],
                 "series_count": self.db.execute("SELECT COUNT(*) FROM series").fetchone()[0],
+                # The series a download looks at: all of them, less those left out while Free is switched off.
+                'listed_series_count': self.db.execute('SELECT COUNT(*) FROM series s WHERE ' + in_view).fetchone()[0],
+                'lists_left_out': sorted(series_scope.lists_left_out(self.db)),
                 'selected_series_count': self.db.execute('SELECT COUNT(*) FROM series s WHERE ' + series_selection).fetchone()[0],
-                'comic_selection': comics,
+                'comic_selection': comics, 'series_bulk': bulk,
                 "episode_count": sum(counts.values()), "episodes_by_status": counts,
                 'episode_types': types, 'unsupported_by_reason':unsupported,
                 'download_types': read(self.db), 'selected_episodes_by_status': selected_counts,
