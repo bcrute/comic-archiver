@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from . import archive_paths, sites, windows_privacy
 from .models import ArchiveError
+from .desktop_sessions import state_file
 from .osdep import open_exclusive, replace_file, sync_directory
 
 
@@ -87,7 +88,7 @@ def load_session(directory):
     """Also repair the in-memory representation of older imported state files."""
     windows_privacy.folder(directory)
     try:
-        state = json.loads((directory / "state.json").read_text())
+        state = json.loads(state_file(directory).read_text())
         for cookie in state["cookies"]:
             cookie["expires"] = cookie_expiry_seconds(cookie["expires"])
         return state
@@ -109,21 +110,32 @@ def store_session(state, directory: Path, site=sites.DEFAULT):
     # Keep only the site's own cookies/local storage; exclude OAuth provider sessions.
     state["cookies"] = [c for c in state["cookies"] if site.keeps_cookie(c["domain"])]
     state["origins"] = [o for o in state["origins"] if o["origin"] == site.home]
-    temporary = directory / "state.tmp"
-    if any(path.is_symlink() for path in (temporary, directory / "state.json", directory / "site.tmp", directory / "site")):
+    target = state_file(directory)
+    if target.parent != directory and target.parent.parent.name != site.key:
+        raise ArchiveError("This private sign-in belongs to another site.")
+    temporary = target.with_name("state.tmp")
+    if any(path.is_symlink() for path in (temporary, target, directory / "site.tmp", directory / "site")):
         raise ArchiveError("Refusing a symlink in session storage.")
     # The site first: the downloader never finds a sign-in without knowing whose it is.
     _private_write(directory / "site.tmp", site.key)
     replace_file(directory / "site.tmp", directory / "site")
     sync_directory(directory)
-    _private_write(temporary, json.dumps(state))
-    replace_file(temporary, directory / "state.json")
-    sync_directory(directory)
+    if target.parent != directory:
+        from .desktop_sessions import write_state
+        write_state(target, json.dumps(state).encode())
+    else:
+        _private_write(temporary, json.dumps(state))
+        replace_file(temporary, target)
+        sync_directory(directory)
 
 
 def forget_session(directory: Path):
     """Remove the saved sign-in, so nothing on this computer signs in with it again. The account stays signed in
     at the site itself: only this computer's copy goes."""
+    target = state_file(directory)
+    if target.parent != directory:
+        target.unlink(missing_ok=True)
+        sync_directory(target.parent)
     for name in ("state.json", "state.tmp"):
         (directory / name).unlink(missing_ok=True)  # A link goes, never what it points to.
     sync_directory(directory)

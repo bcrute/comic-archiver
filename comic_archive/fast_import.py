@@ -7,6 +7,7 @@ from pathlib import Path
 from contextlib import contextmanager
 import hashlib
 
+from .desktop_sessions import state_file
 from .adapters.tapas import BrowserReadTransport, TapasAdapter
 from .adapters.tapas_http import TapasHTTPAdapter
 from .models import ArchiveError
@@ -111,7 +112,7 @@ class FastWorkerSession:
         return self
 
     def _state_signature(self):
-        path = self.session / 'state.json'
+        path = state_file(self.session)
         if any(p.is_symlink() for p in (path, *path.parents)):
             raise ArchiveError('Refusing a symlink in saved session storage.')
         try:

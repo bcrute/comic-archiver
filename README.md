@@ -27,10 +27,13 @@ You can skip this choice or turn off future copies and keep the files you alread
   own sign-in page, shown inside the app's window. Your password goes to the site, just as it would in your web
   browser. The app never reads it and never saves it.
 - **What the app keeps, and where.** Once you're signed in, the site hands back a sign-in cookie, the same thing
-  that keeps you logged in in a web browser. The app keeps it on your computer so it can download your episodes,
+  that keeps you logged in in a web browser. The app keeps it in your private app data so it can download your episodes,
   and only ever sends it back to that same site. Signing out in **Settings → Downloads** removes it from your
   computer, and uninstalling removes every one. That signs out only the app: your account on the site, and
   anywhere else you're signed in, aren't affected.
+- **Changing libraries.** You can keep using the same site account when you change folders.
+  On desktop, opening a library from an older version moves its saved login into private app storage.
+  Older libraries with different saved logins keep their own accounts. Copies made before upgrading can still contain the old login files.
 - **Who the app talks to.** The comic site you picked, and the servers it keeps its images on. That's it, unless
   you turn on more. If you choose to back up to your own Backblaze B2 cloud storage, the app also talks to
   Backblaze, using the key you give it, and downloads a small helper program (rclone) from its official page once,

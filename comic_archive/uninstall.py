@@ -146,6 +146,9 @@ def sign_out_elsewhere(site, here):
                 LOG.warning('signing out could not clear a library folder: %s', app_runtime.describe(error))
                 if root not in kept:
                     kept.append(root)
+    from .desktop_sessions import forget_profiles
+    if not kept:
+        forget_profiles(site)
     return [*kept, *(root for root in unreachable() if root not in kept)]
 
 

@@ -4,6 +4,7 @@ import re
 import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urljoin
+from ..desktop_sessions import state_file
 from ..sites import DEFAULT
 from ..public_destination import browser_request_allowed
 from ..models import ArchiveError, canonical_url
@@ -352,7 +353,7 @@ class TapasAdapter:
         self.network_guard = NetworkGuard(Path(session).absolute().parent / 'Library')
 
     def __enter__(self):
-        state = self.session / "state.json"
+        state = state_file(self.session)
         if not state.is_file() or any(p.is_symlink() for p in (state, *state.parents)):
             raise ArchiveError("Run login first.")
         storage_state = load_session(self.session)

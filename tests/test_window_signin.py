@@ -429,6 +429,14 @@ class SavedSignInCheckTests(unittest.TestCase):
         self.guard.assert_called_with(self.workspace.library)
         self.assertEqual(self.check(tapas_user(-1), signin=WindowSignIn(self.workspace)), {'status': 'expired'})
 
+    def test_restored_private_sign_in_must_match_the_library_account(self):
+        with Inventory(self.workspace.library) as inventory:
+            inventory.bind_account('22')
+        before = load_session(self.workspace.session)
+        self.assertEqual(self.check(tapas_user(11)), {'status': 'error', 'code': 'account_mismatch'})
+        self.assertEqual(load_session(self.workspace.session), before)
+        self.assertEqual(self.check(tapas_user(22), signin=WindowSignIn(self.workspace)), {'status': 'verified'})
+
     def test_no_answer_from_the_site_leaves_the_saved_sign_in_as_it_was(self):
         for answer in (httpx.Response(403, content=b'PRIVATE_PAGE'), httpx.Response(200, content=b'<html>PRIVATE_PAGE')):
             with self.subTest(status=answer.status_code):

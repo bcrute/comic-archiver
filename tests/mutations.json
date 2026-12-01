@@ -10778,7 +10778,7 @@
  {
   "id": "comic-upgrade-worker-not-replaced",
   "source": "comic_archive/worker.py",
-  "old": "WORKER_VERSION = 87",
+  "old": "WORKER_VERSION = 88",
   "new": "WORKER_VERSION = 82",
   "test_file": "test_app_runtime.py",
   "test": "test_a_running_054_worker_is_replaced_before_it_can_ignore_comic_choices"

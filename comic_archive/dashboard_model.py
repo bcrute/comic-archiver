@@ -729,6 +729,7 @@ def view(s, now):
     # A fresh sign-in/check can clear an older failure, but never a failure after the next Go.
     auth_status = (s.site_auth or {}).get('status')
     needs_login = not status.get('session_configured') or auth_status == 'expired' or (
+        auth_status == 'error' and s.site_auth.get('code') == 'account_mismatch') or (
         account.get('code') == 'login_required' and (s.signin_used or auth_status not in ('connected', 'verified')))
     since = s.since_account(now)
     go_wait = 0 if running else max(0, number(account.get('go_after_seconds')) - since)

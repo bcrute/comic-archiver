@@ -17,7 +17,7 @@ from .errors import LibraryBusy, LibraryMoved
 from .local_library import LOCAL_OWNER, LocalWorkspaceRegistry
 from .windows_privacy import PrivateStorageError
 from .models import ArchiveError
-from .session import load_session, store_session
+from . import desktop_sessions
 from .state_paths import leads_elsewhere, private_folder, state_location
 from .storage import safe_root
 from .support_log import describe
@@ -249,7 +249,7 @@ def used(root, site):
     """True for a site that has a library or a sign-in in this library folder."""
     place = sites.folder(Path(root), site)
     try:
-        return (place / 'Library' / '.archive-state').is_dir() or (place / '.comic-session' / 'state.json').is_file()
+        return (place / 'Library' / '.archive-state').is_dir() or (place / '.comic-session' / 'state.json').is_file() or desktop_sessions.has_profile(site)
     except (OSError, ValueError):
         return False
 
@@ -401,7 +401,7 @@ class Runtime:
                 session = private_folder(place, 'session')
                 private_folder(place, 'web')
                 share(place, private_folder(root, 'shared'))
-                return root, place, session, safe_root(session / 'state.json')
+                return root, place, session
         except (LibraryBusy, site_layout.LayoutError, PrivateStorageError):
             raise
         except ArchiveError:
@@ -412,9 +412,21 @@ class Runtime:
 
     def start(self):
         """Open the site's library in the library folder; the window reads it through this from now on."""
-        root, place, session, state = self._place(self.site)
+        root, place, session = self._place(self.site)
         try:
             registry = LocalWorkspaceRegistry(place, closing=self._closing)
+            state = session / 'state.json'
+            if self.noted:
+                if state.exists() or (session / 'state.tmp').exists():
+                    # Older workers write refreshed cookies back to the workspace on exit.
+                    from .locking import LibraryLock
+                    if background.running(session / 'worker'):
+                        if background.stop(session, wait_seconds=35).get('running') is not False:
+                            raise LibraryBusy('The downloader is stopping. Reopen the library when it finishes.')
+                    with LibraryLock(session / 'worker' / '.runtime'):
+                        state = desktop_sessions.open_session(session, self.site, registry.workspace_id)
+                else:
+                    state = desktop_sessions.open_session(session, self.site, registry.workspace_id)
         except (OSError, sqlite3.Error) as error:
             LOG.error('library cannot be opened: %s', describe(error))
             raise ArchiveError(UNWRITABLE) from None
@@ -646,23 +658,10 @@ def move(previous, root):
     Returns the library to use from now on and None, or, when the new folder cannot be used, a library
     back on the old folder and the reason in words for the person.
     """
-    empty = unused(Path(root))
     fresh, problem = replace(previous, Library(root, previous.theme, previous.site), 'library folder')
     if problem is None:
-        if empty:
-            for site in [s for s in sites.SITES if s.key in previous.runtimes]:
-                carry(previous.runtime(site.key), fresh.runtime(site.key) or open_site(fresh, site))
         remember_root(fresh.root)
     return start_worker(fresh), problem
-
-
-def open_site(library, site):
-    """A site carried to a fresh folder opens there too, or None if it cannot."""
-    try:
-        return library._open(site)
-    except ArchiveError as error:
-        LOG.warning('a site was not opened: %s', describe(error))
-        return None
 
 
 def replace(previous, fresh, change):
@@ -683,13 +682,3 @@ def replace(previous, fresh, change):
 def start_worker(library):
     library.start_worker()
     return library
-
-
-def carry(previous, fresh):
-    """A folder with nothing in it starts signed in as before; an existing library keeps its own sign-in."""
-    if fresh is None or previous.state is None or not previous.state.is_file() or fresh.state.is_file():
-        return
-    try:
-        store_session(load_session(previous.session), fresh.session, sites.of_session(previous.session))
-    except (ArchiveError, OSError) as error:
-        LOG.warning('the sign-in was not carried to the new folder: %s', describe(error))

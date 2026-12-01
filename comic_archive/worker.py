@@ -12,7 +12,7 @@ import os
 import secrets
 from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
-WORKER_VERSION = 87
+WORKER_VERSION = 88
 ADMISSION_WAIT_SECONDS = 10
 from pathlib import Path
 from . import sites

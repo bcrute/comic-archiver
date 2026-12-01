@@ -18,7 +18,7 @@ from comic_archive.account_ui import DESKTOP_BROWSER, DESKTOP_REQUEST_INTERVAL
 from comic_archive.errors import LibraryBusy, LibraryMoved
 from comic_archive.local_library import LOCAL_OWNER
 from comic_archive.models import ArchiveError
-from comic_archive.session import load_session
+from comic_archive.session import load_session, state_file, store_session
 from comic_archive.window_signin import WindowSignIn
 from comic_archive.worker import WORKER_VERSION
 
@@ -69,7 +69,7 @@ class AppRuntimeTests(unittest.TestCase):
 
     def sign_in(self):
         session = self.root / 'Tapas/.comic-session'; session.mkdir(parents=True, exist_ok=True)
-        (session / 'state.json').write_text('{}')
+        state_file(session).write_text('{}')
         return session
 
     def library(self, runtime):
@@ -270,44 +270,69 @@ class AppRuntimeTests(unittest.TestCase):
                          (self.root / 'Tapas/Library', self.root, self.root / 'Tapas/Library'))
 
     def test_changing_the_library_folder_restarts_there_keeps_the_sign_in_and_never_moves_saved_episodes(self):
-        def signed_in(root, value):
-            cookie = dict(name='session', value=value, domain='.tapas.io', path='/', expires=-1, httpOnly=True, secure=True, sameSite='Lax')
-            (sites.folder(root, sites.DEFAULT) / '.comic-session/state.json').write_text(json.dumps({'cookies': [cookie], 'origins': []}))
+        def credentials(value):
+            cookie = dict(name='session', value=value, domain='.tapas.io', path='/', expires=-1,
+                          httpOnly=True, secure=True, sameSite='Lax')
+            return {'cookies': [cookie], 'origins': []}
 
-        def cookie(root):
-            return load_session(sites.folder(root, sites.DEFAULT) / '.comic-session')['cookies'][0]['value']
-        library = self.sites()
-        library.start()
-        signed_in(self.root, 'PRIVATE_FIRST')
-        (self.root / 'Tapas/Library/kept.cbz').write_text('saved')
-        drive = self.home / 'drive'; drive.mkdir(); (drive / 'holiday.jpg').write_text('x')
-        target = app_runtime.library_root(drive)
-        fresh, problem = app_runtime.move(library, target); self.addCleanup(fresh.stop, 0)
-        self.assertEqual((problem, fresh.root, fresh.theme, fresh.folder), (None, target, library.theme, target / 'Tapas/Library'))
-        # The old library and downloader are closed before the new ones open.
-        self.assertEqual(library.stop(), 'stopped_before')
-        self.assertEqual(self.background['stop'].call_args.args[0], self.root / 'Tapas/.comic-session')
-        self.assertEqual(self.library(fresh), target / 'Tapas/Library')
-        # A folder with nothing in it starts signed in as before, privately, and its downloader starts.
-        self.assertEqual((cookie(target), stat.S_IMODE((target / 'Tapas/.comic-session/state.json').stat().st_mode)), ('PRIVATE_FIRST', PRIVATE_FILE))
-        self.assertEqual([call.args[0] for call in self.background['start'].call_args_list], [target / 'Tapas/.comic-session'])
-        self.assertEqual(((self.root / 'Tapas/Library/kept.cbz').read_text(), (target / 'Tapas/Library/kept.cbz').exists()), ('saved', False))
-        self.assertEqual((app_runtime.saved_root(), cookie(self.root)), (target, 'PRIVATE_FIRST'))
-        # An existing library keeps its own sign-in; the standard folder needs no record.
-        signed_in(target, 'PRIVATE_SECOND')
-        again, problem = app_runtime.move(fresh, self.root); self.addCleanup(again.stop, 0)
-        self.assertEqual((problem, again.root, cookie(self.root), app_runtime.saved_root()), (None, self.root, 'PRIVATE_FIRST', None))
-        # An existing library without a sign-in is not handed somebody's: it may belong to another account.
-        other = self.home / 'other'; (other / 'Tapas/Library').mkdir(parents=True)
-        third, problem = app_runtime.move(again, other); self.addCleanup(third.stop, 0)
-        self.assertEqual((problem, (other / 'Tapas/.comic-session/state.json').exists(), self.background['start'].call_count), (None, False, 2))
-        # A sign-in that cannot be read is left behind rather than stopping the change.
-        (other / 'Tapas/.comic-session/state.json').write_text('PRIVATE nonsense')
-        empty = self.home / 'empty'
-        with self.assertLogs('comic_archive.desktop', 'WARNING') as logs:
-            fourth, problem = app_runtime.move(third, empty); self.addCleanup(fourth.stop, 0)
-        self.assertEqual((problem, fourth.root, (empty / 'Tapas/.comic-session/state.json').exists()), (None, empty, False))
-        self.assertNotIn('PRIVATE', ''.join(logs.output))
+        first = self.sites()
+        first.start()
+        store_session(credentials('PRIVATE_FIRST'), first.session)
+        (first.folder / 'kept.cbz').write_text('saved')
+        target = self.home / 'new library'
+        fresh, problem = app_runtime.move(first, target)
+        self.addCleanup(fresh.stop, 0)
+        self.assertIsNone(problem)
+        self.assertEqual(load_session(fresh.session), credentials('PRIVATE_FIRST'))
+        self.assertEqual(fresh.state, first.state)
+        self.assertTrue(fresh.state.is_relative_to(self.state))
+        self.assertEqual(stat.S_IMODE(fresh.state.stat().st_mode), PRIVATE_FILE)
+        self.assertFalse((fresh.session / 'state.json').exists())
+        self.assertFalse((fresh.folder / 'kept.cbz').exists())
+        self.assertEqual((first.folder / 'kept.cbz').read_text(), 'saved')
+        # An older library that saved a different login keeps it privately.
+        other = self.home / 'older library'
+        old_session = other / 'Tapas/.comic-session'
+        old_session.mkdir(parents=True)
+        store_session(credentials('PRIVATE_SECOND'), old_session)
+        second, problem = app_runtime.move(fresh, other)
+        self.addCleanup(second.stop, 0)
+        self.assertIsNone(problem)
+        self.assertFalse((old_session / 'state.json').exists())
+        self.assertNotEqual(second.state, first.state)
+        self.assertEqual(load_session(second.session), credentials('PRIVATE_SECOND'))
+        again, problem = app_runtime.move(second, self.root)
+        self.addCleanup(again.stop, 0)
+        self.assertIsNone(problem)
+        self.assertEqual(load_session(again.session), credentials('PRIVATE_FIRST'))
+        self.assertEqual(self.background['start'].call_count, 3)
+        # Renaming the second library while the first is current restores the second profile.
+        renamed = self.home / 'renamed'
+        other.rename(renamed)
+        moved, problem = app_runtime.move(again, renamed)
+        self.addCleanup(moved.stop, 0)
+        self.assertIsNone(problem)
+        self.assertEqual(load_session(moved.session), credentials('PRIVATE_SECOND'))
+
+    def test_migrating_a_legacy_session_can_resume_after_writing_the_private_copy(self):
+        from comic_archive import desktop_sessions
+        from comic_archive.models import ArchiveError
+        session = self.sign_in()
+        legacy = session / 'state.json'
+        original = legacy.read_bytes()
+        publish = desktop_sessions.write_state
+
+        def interrupt(path, value):
+            if path.parent.name == 'locations':
+                raise OSError('interrupted before registering the workspace')
+            publish(path, value)
+
+        with patch.object(desktop_sessions, 'write_state', side_effect=interrupt), self.assertRaises(ArchiveError):
+            self.runtime.start()
+        self.assertEqual(legacy.read_bytes(), original)
+        self.runtime.start()
+        self.assertEqual(self.runtime.state.read_bytes(), original)
+        self.assertFalse(legacy.exists())
 
     def test_a_folder_that_cannot_be_used_leaves_the_app_on_the_old_one_with_the_reason(self):
         library = self.sites()
@@ -384,8 +409,7 @@ class AppRuntimeTests(unittest.TestCase):
             # Another library folder keeps the chosen site, and each site open there opens in the new one too.
             self.assertIsNone(again.change_site(example))
             drive = self.home / 'drive'
-            with self.assertLogs('comic_archive.desktop', 'WARNING'):  # The made-up sign-in above cannot be carried.
-                moved, problem = app_runtime.move(again, drive)
+            moved, problem = app_runtime.move(again, drive)
             self.addCleanup(moved.stop, 0)
             self.assertEqual((problem, moved.site, moved.folder), (None, example, drive / 'Example/Library'))
             self.assertEqual(sorted(moved.runtimes), ['example', 'tapas'])

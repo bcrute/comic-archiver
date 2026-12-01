@@ -13,7 +13,7 @@ from .app_runtime import LOG, describe
 from .errors import AuthenticationError, LibraryBusy
 from .models import ArchiveError
 from .network import NetworkGuard, NetworkPolicyHold
-from .session import cookie_expiry_seconds, forget_session, load_session, store_session
+from .session import cookie_expiry_seconds, forget_session, load_session, state_file, store_session
 from .transport import Transport
 from .messages import say
 
@@ -78,7 +78,14 @@ def saved_signin(workspace, site, agent, client=None):
         else:
             from .adapters.tappytoon import TappytoonAdapter
             reader = TappytoonAdapter(transport=transport)
-        reader.account_identity()
+        identity = reader.account_identity()
+        if (workspace.library / '.archive-state' / 'inventory.sqlite3').is_file():
+            from .inventory import Inventory
+            with Inventory(workspace.library, read_only=True) as inventory:
+                try:
+                    inventory.account_binding_state(identity)
+                except AuthenticationError:
+                    return 'account_mismatch'
         return 'verified'
     except AuthenticationError:
         return 'expired'
@@ -135,13 +142,14 @@ class WindowSignIn:
         """
         with self._lock:
             before = self._state
-            if before['status'] != 'idle' or not (self.workspace.session / 'state.json').is_file():
+            if before['status'] != 'idle' or not state_file(self.workspace.session).is_file():
                 return dict(before)
         answer = saved_signin(self.workspace, self.site, agent, client)
         LOG.info('the saved sign-in was checked: %s', answer or 'no answer')
         with self._lock:
             if answer is not None and self._state is before:
-                self._state = {'status': answer}
+                self._state = ({'status': 'error', 'code': answer} if answer == 'account_mismatch'
+                               else {'status': answer})
             return dict(self._state)
 
     def start(self):

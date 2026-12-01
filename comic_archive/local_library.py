@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 
+from .desktop_sessions import state_file
 from .archive import episode_archives, sidecar_path
 from .archive_paths import directory
 from .inventory import Inventory
@@ -189,7 +190,7 @@ class LocalWorkspaceRegistry:
         result['unsupported_titles'] = data.get('unsupported_titles', [])
         result['unsupported_next_offset'] = data.get('unsupported_next_offset')
         result['workspace_id']=workspace.id
-        state=workspace.session/'state.json'
+        state=state_file(workspace.session)
         if state.is_symlink():
             raise ArchiveError('Workspace session storage is unavailable.')
         result['session_configured']=state.is_file()  # Presence is not authentication proof.
