@@ -33,6 +33,7 @@ class="ep-epub-content"><p>Other chapter.</p></div></div><div id="episode-81">
 <p><span style="font-style: italic; background: url(https://invalid.example/secret)">Words</span>
 <strong>bold</strong><br/>尾声<sup>1</sup></p></div></div></article>
 <div>Comments and account controls.</div></div>'''
+ARTICLE = '<article class="viewer__body js-episode-article main__body--book ep-html-contents">'
 
 
 def fragment():
@@ -211,6 +212,64 @@ class NovelTests(unittest.TestCase):
         self.assertIn('<strong>bold</strong><br />尾声<sup>1</sup>', text)
         for unrelated in ('Other chapter', 'Reader header', 'Comments', 'account', 'invalid.example'):
             self.assertNotIn(unrelated, text)
+
+    def test_html_chapter_stays_inside_its_episode_and_requires_one_complete_body(self):
+        other = '<div id="episode-82">' + ARTICLE + '<p>Other episode</p></article></div>'
+        body = '<p>First &amp; second.</p><hr><div><em>尾声</em><br>End</div>'
+        def reader(contents):
+            return other + '<div id="episode-81">' + contents + '</div><p>Comments</p>'
+        parser = NovelHTML('81')
+        parser.feed(reader(other + ARTICLE + body + '</article>'))
+        self.assertEqual(parser.text(), body.replace('<hr>', '<hr />').replace('<br>', '<br />'))
+        for contents, reason in (
+                (other, 'missing_chapter_body'),
+                (ARTICLE.replace('ep-html-contents', 'ep-html-contents--left') + body + '</article>', 'missing_chapter_body'),
+                ((ARTICLE + body + '</article>') * 2, 'duplicate_chapter_body'),
+                (ARTICLE + '<div id="epub-81" class="ep-epub-content">', 'duplicate_chapter_body'),
+                (ARTICLE + other, 'reader_scope_mismatch'),
+                (ARTICLE + '<div id="epub-82">', 'reader_scope_mismatch'),
+                (ARTICLE.replace('>', ' hidden>') + body + '</article>', 'hidden_content'),
+                (ARTICLE + '<script>extra</script></article>', 'unsupported_tag'),
+                (ARTICLE + '<p>Truncated</article>', 'unbalanced_chapter_markup')):
+            with self.subTest(reason=reason), self.assertRaises(UnsupportedContent) as caught:
+                parser = NovelHTML('81')
+                parser.feed(reader(contents))
+                parser.text()
+            self.assertEqual(caught.exception.novel_reason, reason)
+
+    def test_old_missing_body_retries_once_and_selected_html_chapter_is_saved(self):
+        from comic_archive import comic_selection
+        self.seed()
+        with Inventory(self.root) as inv:
+            for key in ('81', '82'):
+                inv.mark(key, 'unsupported', 'novel_manifest_incomplete',
+                         novel_failure={'reason': 'missing_chapter_body'})
+            inv.observe('42', 'Novel', [dict(id='83', title='Other failure', order=3,
+                                             access_state='tapas_free')], 'sync')
+            inv.mark('83', 'unsupported', 'novel_manifest_incomplete', novel_failure={'reason': 'hidden_content'})
+            comic_selection.change_episode(inv.db, False, '42', '82')
+            with inv.db:
+                inv.db.execute("DELETE FROM settings WHERE key='tapas_html_chapter_recheck'")
+        transport = Mock()
+        chapter = '<p>Restored <em>chapter</em>.</p>'
+        document = '<script>var seriesId=42;</script><div id="episode-81">' + ARTICLE + chapter + '</article></div>'
+        transport.get.side_effect = [envelope(INFO), document.encode(),
+                                    envelope(dict(id=42, title='Novel', url='novel', book=True, comic=False))]
+        self.adapter.capture_automatic = TapasHTTPAdapter(transport=transport).capture
+        result = archive_discovered(self.adapter, self.root)
+        self.assertEqual(result['archived_episode_ids'], ['81'])
+        path, = self.root.glob('*/*.epub')
+        self.assertEqual(verify_episode(path), [])
+        with zipfile.ZipFile(path) as epub:
+            self.assertIn(chapter.encode(), epub.read('EPUB/chapter.xhtml'))
+        with Inventory(self.root) as inv:
+            self.assertEqual(dict(inv.db.execute('SELECT id,status FROM episodes')),
+                             {'81': 'archived', '82': 'queued', '83': 'unsupported'})
+            comic_selection.change_episode(inv.db, True, '42', '82')
+            self.assertEqual([row['id'] for row in inv.pending()], ['82'])
+            inv.mark('82', 'unsupported', 'novel_manifest_incomplete', novel_failure={'reason': 'missing_chapter_body'})
+        with Inventory(self.root) as inv:
+            self.assertEqual(list(inv.pending()), [])
 
     def test_zero_padded_jpeg_illustrations_remain_byte_exact_in_epub_and_standalone_restore(self):
         data = jpeg() + b'\0' * 65536 + b'preserved source trailer\xff'

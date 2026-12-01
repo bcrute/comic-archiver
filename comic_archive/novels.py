@@ -139,7 +139,7 @@ def validate_fragment(fragment, illustrations=()):
 
 
 class NovelHTML(HTMLParser):
-    """Require one closed epub-<id> inside the exact episode-<id> reader."""
+    """Read one complete EPUB container or HTML chapter in the requested episode."""
     def __init__(self, episode_id):
         super().__init__(convert_charrefs=True)
         self.episode_id = str(episode_id)
@@ -157,11 +157,19 @@ class NovelHTML(HTMLParser):
             self.tables += tag == 'table'
         tag = NORMALIZED_TAGS.get(tag, tag)
         attrs = dict(attrs)
-        scoped = attrs.get('id') == 'episode-' + self.episode_id or bool(self.stack and self.stack[-1][1])
-        if attrs.get('id') == 'episode-' + self.episode_id:
-            self.episode_count += 1
-        if attrs.get('id') == 'epub-' + self.episode_id:
-            if not scoped or tag != 'div' or 'ep-epub-content' not in attrs.get('class', '').split():
+        element_id = attrs.get('id') or ''
+        scoped = bool(self.stack and self.stack[-1][1])
+        if re.fullmatch(r'episode-[0-9]+', element_id):
+            if self.body_depth is not None:
+                raise incomplete('reader_scope_mismatch')
+            scoped = element_id == 'episode-' + self.episode_id
+            self.episode_count += int(scoped)
+        epub_body = element_id == 'epub-' + self.episode_id
+        classes = (attrs.get('class') or '').split()
+        html_body = (scoped and tag == 'article' and element_id != 'episode-' + self.episode_id
+                     and {'js-episode-article', 'ep-html-contents', 'main__body--book'}.issubset(classes))
+        if epub_body or html_body:
+            if epub_body and (not scoped or tag != 'div' or 'ep-epub-content' not in classes):
                 raise incomplete('reader_scope_mismatch')
             self.body_count += 1
             if self.body_count != 1 or self.body_depth is not None:
@@ -171,6 +179,8 @@ class NovelHTML(HTMLParser):
             if 'hidden' in attrs:
                 raise incomplete('hidden_content')
         elif self.body_depth is not None:
+            if re.fullmatch(r'epub-[0-9]+', element_id):
+                raise incomplete('reader_scope_mismatch')
             if tag not in TEXT_TAGS | {'img'}:
                 raise incomplete('unsupported_tag', tag)
             if 'hidden' in attrs:

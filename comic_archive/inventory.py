@@ -155,6 +155,13 @@ class Inventory:
                     self.db.execute('INSERT OR IGNORE INTO asset_deferrals (episode_id,retry_after) VALUES (?,?)', (key, after.isoformat()))
                 self.db.execute("UPDATE episodes SET status='queued', error_code='interrupted' WHERE status='downloading'")
                 self.db.execute("UPDATE runs SET status='interrupted', finished_at=? WHERE finished_at IS NULL", (timestamp(),))
+                # Earlier Tapas readers missed HTML chapters without a numbered EPUB container.
+                # Selection and fresh reader access still govern which candidates can be saved.
+                if self.db.execute("INSERT OR IGNORE INTO settings VALUES ('tapas_html_chapter_recheck','1')").rowcount:
+                    self.db.execute("UPDATE episodes SET status='queued',error_code=NULL,attempts=0 "
+                                    "WHERE status='unsupported' AND error_code='novel_manifest_incomplete' "
+                                    "AND access_state IN ('tapas_free','tapas_unlocked','tapas_limited','tapas_readable') "
+                                    "AND id IN (SELECT episode_id FROM novel_failures WHERE reason='missing_chapter_body')")
                 # Older footer heuristics rejected complete image streams. Old
                 # untyped failures cannot identify the affected images: give
                 # exhausted accessible failures one new bounded cycle, once.
