@@ -92,6 +92,14 @@ class WorkingLibraryActivityTest {
         await { app.controller.state.value.libraryId == "default" && !app.controller.state.value.libraryBusy }
         assertSame(exports, app.exports); assertEquals("retained original", sentinel.readText())
         assertTrue(selected.library.resolve("Series/chapter.cbz").isFile)
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Active library: This device").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Library options").assertIsDisplayed()
+        compose.onNodeWithTag("nav-saving").performClick()
+        compose.onNodeWithText("Switch library").performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("View saved files").assertIsDisplayed()
+        assertEquals(0, app.wire.count("worker_start"))
     }
 
     @Test
@@ -164,7 +172,7 @@ class WorkingLibraryActivityTest {
         val phoneOnly = previous.library.resolve("Phone only/keep.cbz").apply { parentFile!!.mkdirs(); writeText("phone only") }
         app.sourceDocuments.updateChapter("refreshed source bytes".toByteArray())
         compose.onNodeWithContentDescription("Options for ${app.libraryLocations.current().label}").performClick()
-        compose.onNodeWithText("Refresh from source folder").performScrollTo().performClick()
+        compose.onNodeWithText("Refresh from source folder").performClick()
         await { app.workingLibraries.state.value.phase == WorkingLibraryPhase.PREVIEW }
         confirm()
         assertNotEquals(previous.libraryId, app.workspace.libraryId)

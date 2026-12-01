@@ -312,6 +312,8 @@ def run(adb, serial, avd_name, test_apk, artifacts, runner):
         (artifacts / 'final-provider.json').write_text(json.dumps(status, indent=2) + '\n')
         screenshot('recovered.png')
         screenshot('comics-folder-preview.png')
+        screenshot('library-import.png')
+        screenshot('library-switch.png')
         summary.update(phase2_passed=True, checks={'native_signin_pause_recreation': True,
             'comic_and_novel_output': True, 'real_inflight_copy_stopped': True, 'same_document_recovered': True,
             'verified_cbz_epub_exports': True, 'held_restart_without_go': True, 'originals_unchanged': True,

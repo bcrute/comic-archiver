@@ -349,6 +349,8 @@ class BetaJourneyTest {
             clickIfPresent(By.text(Pattern.compile("(?i)allow")), 2_000)
             await("working source preview", 30_000) { app.workingLibraries.state.value.phase == WorkingLibraryPhase.PREVIEW }
             assertEquals(original.libraryId, app.workspace.libraryId)
+            assertTrue(device.wait(Until.hasObject(By.text("New copies need their own site sign-in.")), 10_000))
+            assertTrue(device.takeScreenshot(evidence.resolve("library-import.png")))
             click("Use new library")
             await("verified working copy selected", 60_000) { app.workspace.libraryId != original.libraryId &&
                 !app.controller.state.value.libraryBusy && app.workingLibraries.state.value.phase == WorkingLibraryPhase.IDLE }
@@ -396,7 +398,9 @@ class BetaJourneyTest {
                 assertEquals(expected, observed)
             }
             openSetting("Manage libraries")
-            nativeClick(By.desc("Switch to This device"), "Switch to original library")
+            assertTrue(device.wait(Until.hasObject(By.text("Active library: ${app.libraryLocations.current().label}")), 10_000))
+            assertTrue(device.takeScreenshot(evidence.resolve("library-switch.png")))
+            click(By.desc("Switch to This device"), "Switch to original library")
             await("original working library restored") { app.workspace.libraryId == original.libraryId && !app.controller.state.value.libraryBusy }
             await("original account restored without a new sign-in", 30_000) {
                 app.controller.state.value.signIn is SignInState.SignedIn

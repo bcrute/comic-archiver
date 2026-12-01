@@ -413,8 +413,6 @@ internal fun ExportPanel(
 internal fun libraryLabel(choice: String): String = when (choice) {
     "Files" -> say("library.view.files")
     "Series" -> say("library.view.series")
-    "Folder" -> say("library.view.folder")
-    "Episodes" -> say("library.view.episodes")
     "All" -> say("library.format.all")
     "Comics" -> say("library.format.comics")
     "Novels" -> say("library.format.novels")
