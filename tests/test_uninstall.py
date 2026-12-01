@@ -247,6 +247,26 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual(forget.call_count, 2); self.assertNotIn('PRIVATE', logs.output[0])
         self.assertTrue((session / 'state.json').is_file())
 
+    def test_signing_out_removes_a_migrated_site_login_even_with_its_drive_disconnected(self):
+        drive = self.home / 'drive'
+        webtoon = sites.named('webtoon')
+        sign_in(drive / 'Tapas')
+        sign_in(drive / 'Webtoon', webtoon)
+        saved = episode(drive / 'Tapas')
+        library = app_runtime.Library(drive)
+        self.addCleanup(library.stop, 0)
+        library.start()
+        tapas_state = library.runtime('tapas').state
+        webtoon_state = library.runtime('webtoon').state
+        library.stop(0)
+        disconnected = self.home / 'disconnected'
+        drive.rename(disconnected)
+        self.assertTrue(tapas_state.is_file())
+        uninstall.sign_out_elsewhere(sites.DEFAULT, self.root / 'Tapas')
+        self.assertFalse(tapas_state.exists())
+        self.assertTrue(webtoon_state.is_file())
+        self.assertEqual((disconnected / saved.relative_to(drive)).read_bytes(), b'saved')
+
     def test_the_apps_own_folders_go_and_nothing_beside_them(self):
         folders = uninstall.app_folders()
         if os.name == 'nt':
