@@ -621,6 +621,32 @@ class ControllerTests(Controller):
             inventory.record_scan_gap('42', 19, 20)
         self.assertTrue(self.status()['episode_list_partial'])
 
+    def test_new_history_retry_waits_for_the_saved_provider_deadline_then_starts(self):
+        dc.start(self.session, self.library, list_only=True)
+        self.read_lists(OLD_TAPAS_LISTS)
+        self.assertEqual(self.published()[1]['args']['categories'], ['public_catalog'])
+        self.error('source_refused', counted(status='paused', pause_reason='source_refused',
+                                             source_http_status=429, retry_after_seconds=600))
+        self.tick()
+        deadline = self.now + timedelta(seconds=600)
+        self.later(600)
+        self.read_lists(['public_catalog'])
+        self.tick()
+        self.assertTrue(self.status()['can_retry_history'])
+
+        # A wall-clock correction makes the recorded Retry-After deadline future again.
+        self.now = deadline - timedelta(seconds=30)
+        dc.retry_purchase_history(self.session, self.library)
+        self.assertEqual(self.status()['retry'], {'reason': 'source', 'seconds': 30})
+        self.later(29)
+        self.tick()
+        self.assertEqual(self.requests(), [])
+        self.later(1)
+        _, request = self.published()
+        self.assertEqual(request['operation'], 'sync')
+        self.assertTrue(request['args']['history_retry'])
+        self.assertFalse(request['args']['refresh_lists'])
+
     def test_paused_history_retry_respects_the_providers_retry_after(self):
         dc.start(self.session, self.library, list_only=True)
         self.read_lists()

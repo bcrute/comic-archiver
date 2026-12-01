@@ -226,6 +226,34 @@ class DownloadIntegrationTests(unittest.TestCase):
         self.assertFalse(any(path in ('/episode/82','/episode/83','/episode/92') for _,path in self.adapter.transport.calls))
         self.assertEqual(verify(self.library, decode_images=True), [])
 
+    def test_missing_novel_sitemap_keeps_the_free_comic_and_warns_in_details(self):
+        from comic_archive import download_selection, tapas_catalog
+        from test_dashboard_model import view
+
+        with Inventory(self.library) as inventory:
+            download_selection.save(inventory.db, dict(bought=False, free=True, limited=False, unclassified=False))
+        self.adapter.inspect_library = lambda category: dict(
+            authenticated=True, membership_verified=True, scope=category, complete=True, series=[])
+        read = self.adapter.catalog_document
+
+        def comic_only_index(url, limit):
+            if url == tapas_catalog.INDEX:
+                return (b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                        b'<sitemap><loc>https://tapas.io/sitemap-comic.xml</loc></sitemap></sitemapindex>')
+            return read(url, limit)
+
+        self.adapter.catalog_document = comic_only_index
+        self.start()
+        account = self.drive()
+        self.assertEqual(account['status'], 'finished', self.last_response)
+        self.assertIn('public_catalog', account['lists']['partial'])
+        self.assertIn('sitemap.xml incomplete', view(account=account)['status_details'])
+        with Inventory(self.library, read_only=True) as inventory:
+            saved = inventory.db.execute("SELECT id FROM episodes WHERE status='archived'").fetchall()
+            self.assertEqual([row['id'] for row in saved], ['81'])
+        self.assertEqual([file.suffix for file in library_archives(self.library)], ['.cbz'])
+        self.assertEqual(verify(self.library, decode_images=True), [])
+
     def exercise_purchase_history_retry(self, list_only, *, unavailable=False):
         from unittest.mock import Mock
         self.adapter.purchase_history_page = None
