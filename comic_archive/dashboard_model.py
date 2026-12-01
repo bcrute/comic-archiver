@@ -891,11 +891,7 @@ def view(s, now):
     titles = status.get('unsupported_titles')
     if titles:
         details.extend([say('dashboard.unsupported_format'), *titles])
-        remaining = (number((status.get('selected_episodes_by_status') or {}).get('unsupported'))
-                     - sum(number(n) for reason, n in (status.get('unsupported_by_reason') or {}).items()
-                           if reason not in ('content_unsupported', 'novel')) - len(titles))
-        if remaining > 0:
-            details.append(say('dashboard.more_episodes', count=display(remaining)))
+        v['unsupported_next_offset'] = status.get('unsupported_next_offset')
     v['status_details'] = '\n'.join(details)
     v['can_retry_history'] = bool(v.get('history_gap') and account.get('can_retry_history') and v['go_enabled'])
     if notes:

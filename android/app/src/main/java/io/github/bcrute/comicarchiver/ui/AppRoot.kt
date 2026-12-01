@@ -228,6 +228,7 @@ fun ComicArchiverAppRoot(
                                     } else if (action == "retry_history") controller.retryHistory(site)
                                     else controller.listPreference(site, action)
                                 },
+                                onIssueTitles = controller::issueTitles,
                                 onGoAll = controller::goAll,
                                 onPauseAll = controller::pauseAll,
                                 onOpenLibrary = { showFilesRequested = true; tab = AppTab.LIBRARY },

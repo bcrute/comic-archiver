@@ -19,6 +19,23 @@ def comic_choices(root):
         return read(inventory.db) | {'episode_choices': episode_choices(inventory.db)}
 
 
+def unsupported_titles(inventory, offset=0):
+    """One local page of selected episodes with a format the downloader cannot save."""
+    from .download_selection import clause
+    from .inventory import UNSUPPORTED_REASONS
+    if type(offset) is not int or offset < 0 or offset > 2**63 - 1:
+        raise ArchiveError('Choose a supported episode-list page.')
+    excluded = sorted(UNSUPPORTED_REASONS - {'content_unsupported', 'novel'})
+    page_size = 16
+    query = ("SELECT s.title,e.title FROM episodes e JOIN series s ON s.id=e.series_id "
+             "WHERE e.status='unsupported' AND COALESCE(e.error_code,'') NOT IN ("
+             + ','.join('?' for _ in excluded) + ') AND ' + clause(inventory.db)
+             + ' ORDER BY s.title,s.id,e.episode_order,e.id LIMIT ? OFFSET ?')
+    rows = inventory.db.execute(query, (*excluded, page_size + 1, offset)).fetchall()
+    return {'items': [f'{series} · {episode}' for series, episode in rows[:page_size]],
+            'next_offset': offset + page_size if len(rows) > page_size else None}
+
+
 def recorded_format(path):
     """Use an existing index path suffix; never open or inspect the file."""
     if not isinstance(path, str):

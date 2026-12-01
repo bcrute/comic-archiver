@@ -38,6 +38,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import io.github.bcrute.comicarchiver.controller.IssueTitlePage
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +85,7 @@ fun DownloadsScreen(
     notificationAccess: DownloadNotificationAccess = DownloadNotificationAccess.ENABLED,
     notificationError: String? = null,
     onNotificationAccess: () -> Unit = {},
+    onIssueTitles: suspend (String, Int) -> IssueTitlePage? = { _, _ -> null },
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag("downloads-scroll"),
@@ -114,7 +118,7 @@ fun DownloadsScreen(
         }
         state.notice?.let { NoticeCard(it, onDismiss = onDismissNotice) }
         state.cards.forEach { card ->
-            SiteCardView(card, onSignIn, onGo, onPause, onSignOut, onSpeed, onDownloadChoices, onListAction)
+            SiteCardView(card, onSignIn, onGo, onPause, onSignOut, onSpeed, onDownloadChoices, onListAction, onIssueTitles)
         }
         Text(say("window.estimates_adjust_as_episodes_are_discovered"),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -159,6 +163,7 @@ private fun SiteCardView(
     onSpeed: (String, String) -> Unit,
     onDownloadChoices: (String) -> Unit,
     onListAction: (String, String) -> Unit,
+    onIssueTitles: suspend (String, Int) -> IssueTitlePage?,
 ) {
     val c = cardColors(card.appearance, MaterialTheme.colorScheme.background.luminance() < 0.5f)
     val rule = c.text.copy(alpha = 0.27f)
@@ -200,7 +205,33 @@ private fun SiteCardView(
                 TextButton(onClick = { detailsOpen = true }) { Text(say("dashboard.details"), color = c.text) }
                 if (detailsOpen) AlertDialog(onDismissRequest = { detailsOpen = false },
                     title = { Text(card.name) },
-                    text = { Text(card.details, Modifier.verticalScroll(rememberScrollState())) },
+                    text = {
+                        androidx.compose.runtime.key(card.site, card.details, card.unsupportedOffset) {
+                            val scope = rememberCoroutineScope()
+                            var text by remember { mutableStateOf(card.details) }
+                            var offset by remember { mutableStateOf(card.unsupportedOffset) }
+                            var loading by remember { mutableStateOf(false) }
+                            var failed by remember { mutableStateOf(false) }
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                Text(text)
+                                if (failed) Text(say("action.the_episode_list_could_not_be"))
+                                offset?.let { next ->
+                                    TextButton(enabled = !loading, onClick = {
+                                        loading = true
+                                        scope.launch {
+                                            val page = onIssueTitles(card.site, next)
+                                            failed = page == null
+                                            if (page != null) {
+                                                text = (listOf(text) + page.titles).joinToString("\n")
+                                                offset = page.nextOffset
+                                            }
+                                            loading = false
+                                        }
+                                    }) { Text(say("library.more_episodes")) }
+                                }
+                            }
+                        }
+                    },
                     dismissButton = {
                         if (card.canRetryHistory) TextButton(onClick = {
                             detailsOpen = false

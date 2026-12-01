@@ -313,6 +313,24 @@ class DefaultAppController(
     /** Raised when the lists are forgotten, so an answer still on its way is dropped. */
     private var episodesVersion = 0L
 
+    override suspend fun issueTitles(site: String, offset: Int): IssueTitlePage? {
+        if (!workspaceReady || offset < 0) return null
+        val target = location
+        val version = siteVersion
+        val page = withContext(Dispatchers.IO) {
+            val args = JSONObject().put("base_root", target.base.absolutePath).put("site", site)
+                .put("offset", offset).put("unsupported_titles", true)
+            try {
+                val response = JSONObject(bridge.dispatch("episode_inventory", args.toString()))
+                val result = response.getJSONObject("result")
+                val items = result.getJSONArray("items")
+                IssueTitlePage(List(items.length()) { items.getString(it) }, result.opt("next_offset") as? Int)
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (_: Exception) { null }
+        }
+        return page.takeIf { current(target, version) }
+    }
+
     override fun loadEpisodes(site: String, seriesId: String?) {
         val key = EpisodeList.key(site, seriesId)
         val before = _state.value.episodes[key] ?: EpisodeList()

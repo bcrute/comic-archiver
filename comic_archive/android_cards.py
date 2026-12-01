@@ -68,7 +68,7 @@ class Cards:
                 'appearance': summary['appearance'], 'message': s.message.text if s.message else '',
                 # The download's own word for where it is, so the phone can tell a card read before a press of
                 # Start or Pause from one read after it.
-                'details': v.get('status_details', ''), 'can_retry_history': bool(v.get('can_retry_history')),
+                'details': v.get('status_details', ''), 'unsupported_next_offset': v.get('unsupported_next_offset'), 'can_retry_history': bool(v.get('can_retry_history')),
                 'download': _word((s.account or {}).get('status')) if s.loaded else '',
                 'rows': [{'name': row['name'], 'value': row['value'], 'warning': bool(row['warning'])}
                          for row in summary['rows']],

@@ -274,7 +274,6 @@
  "dashboard.local_episodes_are_retained": " Local episodes are retained.",
  "dashboard.may_not_fit": ", may not fit",
  "dashboard.medium": "Medium",
- "dashboard.more_episodes": "And {count} more",
  "dashboard.n_series": "{n} series",
  "dashboard.needs_attention": "Needs attention",
  "dashboard.no_downloads_queued": "No downloads queued",

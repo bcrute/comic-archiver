@@ -187,6 +187,7 @@ class LocalWorkspaceRegistry:
                                    'scan_remaining_series_count','series_without_scan_checkpoint_count',
                                    'series_without_episode_observations_count','series_scan_gap_count','series_scan_gaps','scan_cycle_started','scan_freshness','progress','worker','source_recovery','queue_priority','estimate')}
         result['unsupported_titles'] = data.get('unsupported_titles', [])
+        result['unsupported_next_offset'] = data.get('unsupported_next_offset')
         result['workspace_id']=workspace.id
         state=workspace.session/'state.json'
         if state.is_symlink():

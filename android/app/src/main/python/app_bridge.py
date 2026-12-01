@@ -1191,7 +1191,9 @@ def _episode_inventory(args):
     """
     base = _path_arg(args, "base_root")
     site, series, offset = args.get("site"), args.get("series_id"), args.get("offset", 0)
-    if not set(args) <= {"base_root", "site", "series_id", "offset"} or not isinstance(site, str):
+    issues = args.get("unsupported_titles", False)
+    if (not set(args) <= {"base_root", "site", "series_id", "offset", "unsupported_titles"} or not isinstance(site, str)
+            or type(issues) is not bool or issues and series is not None):
         raise _BridgeError("bad_request", "Choose a recorded series and a supported episode-list page.")
 
     def read(ArchiveError):
@@ -1213,6 +1215,11 @@ def _episode_inventory(args):
         try:
             from comic_archive.android_download import list_hidden
             workspace = Workspace(id="default", root=roots[0])
+            if issues:
+                from comic_archive.episode_index import unsupported_titles
+                from comic_archive.inventory import Inventory
+                with Inventory(workspace.library, read_only=True) as inventory:
+                    return unsupported_titles(inventory, offset)
             hidden = list_hidden(workspace)
             value = page(workspace.library, series_id=series, offset=offset, **({'saved_only': True} if hidden else {}))
         except (OSError, sqlite3.Error):

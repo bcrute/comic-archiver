@@ -20,6 +20,7 @@ _installed = False
 _did_block = False
 _upgrade_pending = False
 _requests = set()
+_request_count = 0
 _asset_requests = 0
 _asset_cookie_leaks = 0
 _unexpected = 0
@@ -110,9 +111,10 @@ class PageStream(httpx.SyncByteStream):
 
 
 def serve(request):
-    global _asset_requests, _asset_cookie_leaks, _unexpected, _browser_agent_seen, _did_block
+    global _request_count, _asset_requests, _asset_cookie_leaks, _unexpected, _browser_agent_seen, _did_block
     host, path = request.url.host, request.url.path
     with _lock:
+        _request_count += 1
         _requests.add((host, path, str(request.url.query, 'ascii')))
         _browser_agent_seen |= request.headers.get('User-Agent', '').startswith('Mozilla/')
     if request.method != 'GET':
@@ -343,7 +345,7 @@ def observation():
         return json.dumps({'native_library_diagnostics': list(_native_library_diagnostics),
                            'native_operation_counts': dict(_native_operation_counts),
                            'native_failures': list(_native_failures), 'blocked_transfer': _blocked.is_set(),
-                           'transfer_gate': dict(_transfer_gate), 'asset_requests': _asset_requests,
+                           'transfer_gate': dict(_transfer_gate), 'asset_requests': _asset_requests, 'request_count': _request_count,
                            'asset_cookie_leaks': _asset_cookie_leaks, 'unexpected_requests': _unexpected,
                            'unexpected_seen': _unexpected_seen[:20],
                            'browser_agent_seen': _browser_agent_seen,
@@ -428,7 +430,7 @@ def upgrade_selected(root, series_id):
     with Inventory(Path(root) / 'Library', read_only=True) as inventory:
         return comic_selection.includes(comic_selection.read(inventory.db), series_id)
 
-def seed_partial_list_receipt(root):
+def seed_partial_list_receipt(root, count=16):
     """A finished file round whose Recent list returned a partial page."""
     from pathlib import Path
     from comic_archive import download_control
@@ -439,7 +441,7 @@ def seed_partial_list_receipt(root):
     with Inventory(library) as inventory:
         inventory.observe('1516', 'Format example', [
             dict(id=str(16000 + i), title=f'Episode {i + 1}', order=i + 1, access_state=sites.DEFAULT.free)
-            for i in range(16)], 'subscribed')
+            for i in range(count)], 'subscribed')
         with inventory.db:
             inventory.db.execute("UPDATE episodes SET status='unsupported',error_code='content_unsupported' WHERE series_id='1516'")
     def seed(db, value, worker):

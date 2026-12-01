@@ -71,6 +71,12 @@ class PurchaseHistoryTests(unittest.TestCase):
             self.assertEqual(result['status'], 'checked')
             self.assertEqual(purchase_history.retry_series(inventory, list_only=False), [{'id':'2','title':'Older'}])
             self.assertEqual(self.adapter.purchase_history_page.call_args.args, (self.cursor,))
+            from comic_archive import comic_selection
+            inventory.observe('2', 'Older', [dict(id='2001', title='Chosen', order=1, access_state='tapas_free')], 'recent')
+            comic_selection.change(inventory.db, False, '2')
+            self.assertEqual(purchase_history.retry_series(inventory, list_only=False), [])
+            comic_selection.change_episode(inventory.db, True, '2', '2001')
+            self.assertEqual([row['id'] for row in purchase_history.retry_series(inventory, list_only=False)], ['2'])
         with self.store() as inventory:
             purchase_history.reconcile(self.adapter, inventory, 'round', lambda: None, retry='a' * 24)
             self.assertEqual(self.adapter.purchase_history_page.call_count, 4)

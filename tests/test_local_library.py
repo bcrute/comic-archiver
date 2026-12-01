@@ -73,6 +73,23 @@ class LocalLibraryTests(unittest.TestCase):
             self.assertEqual(status['unsupported_titles'], ['Series · Example'] if selected else [])
         self.assertFalse(list(self.workspace.session.glob('worker/requests/*')))
 
+    def test_details_pages_include_every_selected_format_issue(self):
+        from comic_archive.inventory import Inventory
+        with Inventory(self.workspace.library) as inventory:
+            inventory.observe('42', 'Sample', [
+                dict(id=str(200 + i), title=f'Chapter {i}', order=i, access_state='tapas_free')
+                for i in range(35)], 'subscribed')
+            with inventory.db:
+                inventory.db.execute("UPDATE episodes SET status='unsupported',error_code='content_unsupported' WHERE series_id='42'")
+        status = self.actions.poll(network=False, cloud=False)['status']
+        self.assertEqual(len(status['unsupported_titles']), 16)
+        more = self.actions.unsupported_titles(status['unsupported_next_offset'])
+        last = self.actions.unsupported_titles(more['next_offset'])
+        self.assertIsNone(last['next_offset'])
+        self.assertEqual(status['unsupported_titles'] + more['items'] + last['items'],
+                         [f'Sample · Chapter {i}' for i in range(35)])
+        self.assertFalse(list(self.workspace.session.glob('worker/requests/*')))
+
     def test_episode_inventory_obeys_workspace_scope_and_never_initializes_a_database(self):
         # Simulate an existing provider folder whose index is not present.
         (self.workspace.library / '.archive-state' / 'inventory.sqlite3').unlink()

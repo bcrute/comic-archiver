@@ -39,6 +39,7 @@ interface AppController {
     fun setDownloadSpeed(value: String)
     fun setDownloadTypes(value: Map<String, Boolean>) {}
     /** Read a site's recorded series, or a series' episodes: the first page, then the next on each call. */
+    suspend fun issueTitles(site: String, offset: Int): IssueTitlePage? = null
     fun loadEpisodes(site: String, seriesId: String? = null) {}
     /** Email support, as the desktop does: save the app's log as one file and open a new email to
      *  support with it attached; without an email app the log goes to the phone's Downloads. */

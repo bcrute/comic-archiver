@@ -80,6 +80,7 @@ data class SiteCardUi(
     val listOnly: Boolean = false, val hasEpisodes: Boolean = false, val hasList: Boolean = false,
     val details: String = "",
     val canRetryHistory: Boolean = false,
+    val unsupportedOffset: Int? = null,
 )
 
 /** What the sign-in screen renders, derived from `AppState` by [toSignInScreenUi]. */

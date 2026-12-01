@@ -1472,6 +1472,23 @@ class DashboardTests(PagesCase):
         QtTest.QTest.keyClick(card.detail_dialog, QtCore.Qt.Key.Key_Escape)
         self.assertFalse(card.detail_dialog.isVisible())
 
+    def test_more_issue_titles_are_read_only_when_the_dialog_requests_them(self):
+        from unittest.mock import Mock
+        self.open()
+        state, card = self.pages.state, self.card
+        state.account.update(status='finished', purchase_history={'status': 'partial'})
+        state.status.update(unsupported_titles=['Series · First'], unsupported_next_offset=16)
+        read = Mock(return_value={'items': ['Series · Last'], 'next_offset': None})
+        self.pages.actions_for(card.key).unsupported_titles = read
+        self.pages.render()
+        card.details.click()
+        read.assert_not_called()
+        card.more_titles.click()
+        read.assert_called_once_with(16)
+        self.pages.render()
+        self.assertIn('Series · Last', card.detail_text.text())
+        self.assertFalse(card.more_titles.isVisible())
+
     def test_status_changes_keep_the_same_widgets_positions_and_single_line_height(self):
         from pathlib import Path
         window_pages.paint(Q, self.window, False)

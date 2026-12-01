@@ -447,6 +447,7 @@ class SiteCard:
         self.details.setText(say('dashboard.details'))
         self.details.setFocusPolicy(kit.q.QtCore.Qt.FocusPolicy.StrongFocus)
         self.detail_dialog = None
+        self.detail_generation = 0
         self.details.clicked.connect(self._show_details)
         self.details.hide()
         self.message = kit.single_line('')
@@ -668,13 +669,43 @@ class SiteCard:
             scroll.setWidget(self.detail_text)
             self.detail_dialog.resize(400, 270)
             layout.addWidget(scroll)
+            self.title_page_error = kit.label(say('action.the_episode_list_could_not_be'))
+            layout.addWidget(self.title_page_error)
+            self.more_titles = kit.button(say('library.more_episodes'), self._more_titles)
+            layout.addWidget(self.more_titles)
             self.retry_history = kit.button(say('dashboard.retry_purchase_history'),
                                            lambda: self.pages.retry_purchase_history(self.key))
             layout.addWidget(self.retry_history)
             layout.addWidget(kit.button(say('dashboard.done'), self.detail_dialog.accept))
-        self.detail_text.setText(self.details_text)
+        self._reset_detail_titles()
         self.retry_history.setVisible(self.can_retry_history)
         self.detail_dialog.open()
+
+    def _reset_detail_titles(self):
+        self.detail_generation += 1
+        self.detail_offset = self.first_title_offset
+        self.detail_text.setText(self.details_text)
+        self.more_titles.setEnabled(True)
+        self.title_page_error.hide()
+        self.more_titles.setVisible(self.detail_offset is not None)
+
+    def _more_titles(self):
+        offset, generation = self.detail_offset, self.detail_generation
+        self.more_titles.setEnabled(False)
+        actions = self.pages.actions_for(self.key)
+
+        def loaded(page, error):
+            if generation != self.detail_generation or not self.detail_dialog.isVisible():
+                return
+            self.more_titles.setEnabled(True)
+            if error or page is None:
+                self.title_page_error.show()
+                return
+            self.title_page_error.hide()
+            self.detail_text.setText('\n'.join([self.detail_text.text(), *page['items']]))
+            self.detail_offset = page['next_offset']
+            self.more_titles.setVisible(self.detail_offset is not None)
+        self.pages.run(lambda: actions.unsupported_titles(offset), loaded)
 
     def show(self, s, v):
         from .window_art import icon
@@ -689,11 +720,14 @@ class SiteCard:
         set_enabled(self.selection, s is not None and not s.busy)
         """v is the site's view, or None for a site not opened yet: then its fields are empty and its button signs in."""
         details = (v or {}).get('status_details', '')
-        self.details_text = details
+        offset = (v or {}).get('unsupported_next_offset')
+        changed = (details, offset) != (getattr(self, 'details_text', ''), getattr(self, 'first_title_offset', None))
+        self.details_text, self.first_title_offset = details, offset
         self.can_retry_history = bool(v and v.get('can_retry_history'))
         set_visible(self.details, bool(details))
         if self.detail_dialog:
-            self.detail_text.setText(details)
+            if changed:
+                self._reset_detail_titles()
             self.retry_history.setVisible(self.can_retry_history)
             if not details:
                 self.detail_dialog.hide()

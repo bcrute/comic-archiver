@@ -234,6 +234,14 @@ class Actions:
         return self._call('episode_inventory', locked=False, series_id=series_id, offset=offset,
                           failed=say('action.the_episode_list_could_not_be'))
 
+    def unsupported_titles(self, offset):
+        from .episode_index import unsupported_titles
+        from .inventory import Inventory
+        _, registry = self._registry()
+        workspace = registry.resolve(LOCAL_OWNER, registry.workspace_id)
+        with Inventory(workspace.library, read_only=True) as inventory:
+            return unsupported_titles(inventory, offset)
+
     def library_comic_choices(self):
         """Read every provider's policy in the current working library."""
         from pathlib import Path

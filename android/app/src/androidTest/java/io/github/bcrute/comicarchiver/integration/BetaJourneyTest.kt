@@ -473,6 +473,7 @@ class BetaJourneyTest {
             await("incomplete Recent list") { device.hasObject(By.textContains("Incomplete sources: Recent")) }
             assertTrue(device.takeScreenshot(evidence.resolve("partial-account-list.png")))
             device.pressBack()
+            val requestsBeforeSelection = observe().getInt("request_count")
             for (selected in listOf(false, true)) {
                 InstrumentationRegistry.getInstrumentation().runOnMainSync {
                     app.controller.chooseComics(selected, "tapas", "1516")
@@ -483,6 +484,16 @@ class BetaJourneyTest {
                         (if (selected) "16" else null) && card.details.contains("Some unlocked episodes may be missing.")
                 }
             }
+            assertEquals(requestsBeforeSelection, observe().getInt("request_count"))
+            app.fixture().callAttr("seed_partial_list_receipt", app.workspace.root.absolutePath, 17)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { app.controller.listPreference("tapas", "files") }
+            await("more selected titles") {
+                app.controller.state.value.siteCards.firstOrNull { it.site == "tapas" }?.unsupportedOffset == 16
+            }
+            click("Details")
+            click("More episodes…")
+            await("last selected episode") { device.hasObject(By.textContains("Format example · Episode 17")) }
+            device.pressBack()
             assertEquals(0, observe().getInt("asset_requests"))
         }
     }

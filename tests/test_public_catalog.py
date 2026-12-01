@@ -101,6 +101,24 @@ class PublicCatalog(unittest.TestCase):
         cards, total, last, partitions = catalog.shelf(read, partitions[0], 0)
         self.assertEqual((cards, total, last, partitions), ([('1','1')], 1, True, []))
 
+        with tempfile.TemporaryDirectory() as folder, Inventory(Path(folder) / 'Library') as inv:
+            def interrupted(url, limit):
+                if parse_qs(urlsplit(url).query).get('page') == ['1']:
+                    raise MetadataError('Unreadable page')
+                return read(url, limit)
+            adapter = Mock()
+            adapter.catalog_document.side_effect = interrupted
+            catalog.prepare(inv.db, 'capped')
+            with inv.db:
+                inv.db.execute("UPDATE catalog_sources SET done=1 WHERE source!='COMMUNITY_COMIC'")
+            result = catalog.reconcile(adapter, inv, 'capped', lambda: None, steps=3)
+            self.assertFalse(result['catalog_pending'])
+            self.assertFalse(result['complete'])
+            self.assertEqual(catalog.coverage(inv.db, 'capped'), [
+                {'source': 'COMMUNITY_COMIC', 'reason': 'directory_cap'},
+                {'source': 'COMMUNITY_COMIC', 'reason': 'unreadable'},
+            ])
+
     def test_wrong_page_and_non_sitemap_documents_are_rejected(self):
         with self.assertRaises(MetadataError):
             catalog.shelf(document, 'NOVEL', 1)
