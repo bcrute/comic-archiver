@@ -181,19 +181,23 @@ GUARD = """e => {
   const aim = (%s)(e), wanted = %s;
   if (!aim.ready || aim.x !== wanted.x || aim.y !== wanted.y) return false;
   if (box.release) box.release();
+  let pressed = false;
+  box.missed = () => !pressed && !e.contains(document.elementFromPoint(wanted.x, wanted.y));
   const kinds = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu'];
   const watch = event => {
     if (!(event.target instanceof Node) || !e.contains(event.target)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       box.hit = false;
-    } else if (event.type === 'click' && box.hit === 'armed') box.hit = true;
+    } else if (event.type === 'pointerdown' || event.type === 'mousedown') pressed = true;
+    else if (event.type === 'click' && box.hit === 'armed') box.hit = true;
     if (event.type === 'click' && box.release) box.release();
   };
   const timer = setTimeout(() => box.release && box.release(), 2000);
   box.release = () => {
     clearTimeout(timer);
     for (const kind of kinds) removeEventListener(kind, watch, true);
+    box.missed = null;
     box.release = null;
   };
   for (const kind of kinds) addEventListener(kind, watch, true);
@@ -1254,4 +1258,10 @@ class Locator:
             if hit != 'armed':
                 return hit is not False
             time.sleep(STEP)
-        return True
+        # Cocoa can deliver the hover that moves a link without delivering a press.
+        # Aim again only if the original point has lost its target and no press reached it.
+        try:
+            missed = self.page.call("box.hit === 'armed' && box.missed && box.missed()", timeout=1000)
+        except Error:
+            return True
+        return missed is not True

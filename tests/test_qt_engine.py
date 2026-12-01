@@ -1209,6 +1209,17 @@ class LocatorTests(EngineCase):
         self.site.pending[5] = ['gone']
         self.assertIs(self.page.locator('a').landed(), True)
 
+    def test_hover_without_a_press_only_retries_when_the_original_point_lost_its_target(self):
+        for missed in (True, False, None):
+            with self.subTest(missed=missed):
+                def reply(source, argument):
+                    if source == 'box.hit':
+                        return 'armed'
+                    self.assertEqual(source, "box.hit === 'armed' && box.missed && box.missed()")
+                    return missed
+                self.dom(1, other=reply)
+                self.assertIs(self.page.locator('a').landed(), missed is not True)
+
     def test_a_page_that_gives_no_word_about_the_press_is_waited_for_only_a_moment(self):
         self.site.reply = lambda source, steps, argument: {'pending': 9}
         start = self.clock.now

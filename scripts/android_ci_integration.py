@@ -218,9 +218,13 @@ def run(app, tests, manifest, previous_paid=None):
                     for label, method in [('unset', 'existingPaidOnlyLibraryFindsAnUnlistedPurchaseAfterUpdate'),
                                           ('opt-out', 'existingExplicitOptOutStillUsesHistoryAfterUpdate')]:
                         token = secrets.token_hex(16)
-                        clear_target('clear-before-upgrade-' + label)
-                        checked('previous-app-' + label + '.json', [*prefix, 'install', '-r', old_app], timeout=240)
-                        checked('previous-tests-' + label + '.json', [*prefix, 'install', '-r', '-t', old_tests], timeout=240)
+                        # Start each upgrade with the previous version on an empty emulator app store.
+                        # The forward install below preserves the library populated by that version.
+                        for package in (TARGET + '.test', TARGET):
+                            checked('uninstall-before-' + label + '-' + package + '.json',
+                                    [*prefix, 'uninstall', package], timeout=60)
+                        checked('previous-app-' + label + '.json', [*prefix, 'install', old_app], timeout=240)
+                        checked('previous-tests-' + label + '.json', [*prefix, 'install', '-t', old_tests], timeout=240)
                         instrument_paid('listPaidEpisodeThenSaveOneArchive', token, 'previous-paid-' + label)
                         checked('current-tests-' + label + '.json', [*prefix, 'install', '-r', '-t', test_apk], timeout=240)
                         if label == 'opt-out':
