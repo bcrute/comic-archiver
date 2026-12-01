@@ -119,6 +119,9 @@ class ContentResolverDocumentsAdapter(private val resolver: ContentResolver) : D
         throw grantLost(e)
     } catch (e: FileNotFoundException) {
         throw DocumentsException(DocumentsCode.NOT_FOUND, "target missing", e)
+    } catch (e: IllegalArgumentException) {
+        // External storage can no longer establish tree membership for a moved document.
+        throw DocumentsException(DocumentsCode.NOT_FOUND, "document unavailable", e)
     }
 
     override fun delete(file: DocumentsFile): Boolean = try {

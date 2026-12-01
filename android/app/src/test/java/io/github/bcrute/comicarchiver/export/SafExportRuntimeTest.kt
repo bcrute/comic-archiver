@@ -2,6 +2,7 @@ package io.github.bcrute.comicarchiver.export
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import io.github.bcrute.comicarchiver.runtime.PythonBridge
 import io.github.bcrute.comicarchiver.ui.ExportPhaseUi
 import io.github.bcrute.comicarchiver.ui.PublicIssue
@@ -15,12 +16,14 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
@@ -44,6 +47,16 @@ class SafExportRuntimeTest {
     }
 
     @After fun stopScope() { scope.cancel() }
+
+    @Test fun movedDocumentRefusedByTheProviderIsReportedAsMissing() {
+        val uri = Uri.parse("content://fixture.documents/tree/library/document/moved")
+        val resolver = context.contentResolver
+        shadowOf(resolver).registerInputStreamSupplier(uri) { throw IllegalArgumentException("Not a child") }
+        val error = assertThrows(DocumentsException::class.java) {
+            ContentResolverDocumentsAdapter(resolver).openInput(DocumentsFile(uri.toString())).close()
+        }
+        assertEquals(DocumentsCode.NOT_FOUND, error.code)
+    }
 
     @Test fun separateWorkingLibrariesKeepTheirOwnDestinationJournalAndInactiveRuntimeCannotStart() {
         val documents = FakeDocuments()
