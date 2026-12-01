@@ -20,14 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
@@ -95,6 +93,7 @@ fun DownloadsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column(Modifier.fillMaxWidth().testTag("library-overview"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (libraryFolder != null) ActiveLibraryRow(libraryFolder, onChangeLibrary)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.weight(1f).semantics(mergeDescendants = true) {},
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -102,7 +101,7 @@ fun DownloadsScreen(
                     Text(say("window.saved_episodes"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.testTag("open-library")) {
-                    Text(say("library.open_library_folder"), maxLines = 1)
+                    Text(say("library.view_saved_files"))
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -110,13 +109,6 @@ fun DownloadsScreen(
                     modifier = Modifier.testTag("start-all")) { Text(say("downloads.start_all")) }
                 if (state.pauseAllVisible) OutlinedButton(onClick = onPauseAll,
                     modifier = Modifier.testTag("pause-all")) { Text(say("downloads.pause_all")) }
-            }
-            if (libraryFolder != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(say("window.library_folder", "root" to libraryFolder), Modifier.weight(1f, fill = false),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconButton(onClick = onChangeLibrary) {
-                    Icon(Icons.Default.Edit, contentDescription = say("window.change_library_folder_for_all_sites"))
-                }
             }
         }
         state.notice?.let { NoticeCard(it, onDismiss = onDismissNotice) }

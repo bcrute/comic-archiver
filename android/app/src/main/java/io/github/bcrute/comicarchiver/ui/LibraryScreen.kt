@@ -82,6 +82,7 @@ fun LibraryScreen(
     compactEditing: Boolean = false,
     comicsFolder: @Composable () -> Unit = {},
     onWorkingLibrary: (() -> Unit)? = null,
+    activeLibrary: String? = null,
     showFilesRequested: Boolean = false,
     onFilesRequestConsumed: () -> Unit = {},
     requestedProvider: String? = null,
@@ -102,7 +103,7 @@ fun LibraryScreen(
     // The series opened in the Series view, by folder. Kept here so they are still open after another view.
     var openedSeries by rememberSaveable { mutableStateOf(listOf<String>()) }
     var options by remember { mutableStateOf(false) }
-    BackHandler(enabled = view == "Export") { view = "Files" }
+    BackHandler(enabled = view in setOf("Export", "Folder", "Episodes")) { view = "Files" }
     LaunchedEffect(showFilesRequested) {
         if (showFilesRequested) { view = "Files"; onFilesRequestConsumed() }
     }
@@ -120,10 +121,15 @@ fun LibraryScreen(
             onCatalogQuery(catalog.query, false)
     }
     Column(Modifier.fillMaxSize()) {
+        if (!compactEditing && onWorkingLibrary != null) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                ActiveLibraryRow(activeLibrary, onWorkingLibrary)
+            }
+        }
         if (!compactEditing) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             LazyRow(Modifier.weight(1f).testTag("library-views"), state = viewScroll,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("Files", "Series", "Folder", "Episodes")) { choice ->
+                items(listOf("Files", "Series")) { choice ->
                     FilterChip(selected = view == choice, onClick = { view = choice }, label = { Text(libraryLabel(choice)) })
                 }
             }
@@ -132,15 +138,14 @@ fun LibraryScreen(
                     Icon(Icons.Default.MoreVert, contentDescription = say("library.library_options"))
                 }
                 DropdownMenu(options, onDismissRequest = { options = false }) {
-                    DropdownMenuItem(text = { Text(say("library.export_files")) }, onClick = { options = false; view = say("library.export") })
-                    onWorkingLibrary?.let { action ->
-                        DropdownMenuItem(text = { Text(say("library.change_working_library")) }, onClick = { options = false; action() })
-                    }
+                    DropdownMenuItem(text = { Text(say("library.choose_downloads")) }, onClick = { options = false; view = "Episodes" })
+                    DropdownMenuItem(text = { Text(say("library.browse_folder")) }, onClick = { options = false; view = "Folder" })
+                    DropdownMenuItem(text = { Text(say("library.export_files")) }, onClick = { options = false; view = "Export" })
                 }
             }
         }
         if (view != "Export" && exportState.phase == ExportPhaseUi.RUNNING)
-            TextButton(onClick = { view = say("library.export") }) { Text(say("library.export_running_view_progress")) }
+            TextButton(onClick = { view = "Export" }) { Text(say("library.export_running_view_progress")) }
 
         Box(Modifier.weight(1f)) {
             if (view == "Export") Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),

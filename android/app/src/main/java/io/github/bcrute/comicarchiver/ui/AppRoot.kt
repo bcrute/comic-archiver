@@ -77,6 +77,7 @@ fun ComicArchiverAppRoot(
 ) {
     val state by controller.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(AppTab.SAVING) }
+    var switchingLibrary by rememberSaveable { mutableStateOf(false) }
     var settingsPage by rememberSaveable { mutableStateOf("Overview") }
     var showFilesRequested by rememberSaveable(state.site, state.libraryId) { mutableStateOf(false) }
     var requestedComicsProvider by rememberSaveable(state.libraryId) { mutableStateOf<String?>(null) }
@@ -108,8 +109,9 @@ fun ComicArchiverAppRoot(
     val tabState = rememberSaveableStateHolder()
     val signingIn = state.signIn is SignInState.Page || state.signIn is SignInState.Settling ||
         state.signIn is SignInState.Restoring || state.signIn.couldNotOpen()
-    BackHandler(enabled = tab != AppTab.SAVING || signingIn) {
-        if (tab == AppTab.LICENSES) tab = AppTab.ABOUT
+    BackHandler(enabled = switchingLibrary || tab != AppTab.SAVING || signingIn) {
+        if (switchingLibrary) switchingLibrary = false
+        else if (tab == AppTab.LICENSES) tab = AppTab.ABOUT
         else if (tab == AppTab.ABOUT || tab == AppTab.SUPPORT) tab = AppTab.SETTINGS
         else if (tab == AppTab.SETTINGS && settingsPage != "Overview") settingsPage = "Overview"
         else if (tab != AppTab.SAVING) tab = AppTab.SAVING else controller.cancelSignIn()
@@ -174,6 +176,7 @@ fun ComicArchiverAppRoot(
             dismissButton = { TextButton(onClick = { typesSite = null }) { Text(say("app.cancel")) } },
         )
     }
+    val activeLibrary = workingLibraries.choices.firstOrNull { it.current }?.let { workingLibraries.displayName(it) }
     BoxWithConstraints(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
         // A landscape IME can leave less height than the navigation rows alone.
         // Keep the selected editor mounted; dismissing IME restores its navigation.
@@ -181,7 +184,7 @@ fun ComicArchiverAppRoot(
         Column(Modifier.fillMaxSize()) {
             if (!compactEditing) SourceHeader(state, controller::selectSite, exportState.phase == ExportPhaseUi.RUNNING,
                 // The dashboard shows every site at once; only the Library and Settings are one site's at a time.
-                chooseSite = tab != AppTab.SAVING && !(tab == AppTab.SETTINGS && settingsPage == "B2 setup"))
+                chooseSite = !switchingLibrary && tab != AppTab.SAVING && !(tab == AppTab.SETTINGS && settingsPage in setOf("B2 setup", "Libraries")))
             updates?.let { UpdateControls(it, manual = false) }
             Column(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.siteBusy) {
@@ -197,10 +200,13 @@ fun ComicArchiverAppRoot(
                 if (tab != AppTab.SAVING) state.notice?.let { notice ->
                     NoticeCard(notice.toNoticeUi(), onDismiss = { controller.openNotice(notice) }, showRecovery = false)
                 }
-                if (state.libraryBusy && tab != AppTab.SETTINGS) Text(say("app.working_library_change_in_progress_open"), Modifier.padding(horizontal = 16.dp))
+                if (state.libraryBusy && !switchingLibrary && tab != AppTab.SETTINGS) Text(say("app.working_library_change_in_progress_open"), Modifier.padding(horizontal = 16.dp))
                 // The dashboard is every site's: it keeps its place whichever site a card's button shows.
                 val shownSite = if (tab == AppTab.SAVING) "" else state.site
-                tabState.SaveableStateProvider(if (state.libraryId == "default") "$shownSite:${tab.name}" else "${state.libraryId}:$shownSite:${tab.name}") {
+                if (switchingLibrary) {
+                    if (!compactEditing) TextButton(onClick = { switchingLibrary = false }) { Text(say("dashboard.done")) }
+                    WorkingLibrariesScreen(workingLibraries, workingLibraryActions)
+                } else tabState.SaveableStateProvider(if (state.libraryId == "default") "$shownSite:${tab.name}" else "${state.libraryId}:$shownSite:${tab.name}") {
                     when (tab) {
                         AppTab.SAVING -> if (routeFor(state.signIn) == RootRoute.SIGN_IN) {
                             SignInScreen(
@@ -234,9 +240,8 @@ fun ComicArchiverAppRoot(
                                 onGoAll = controller::goAll,
                                 onPauseAll = controller::pauseAll,
                                 onOpenLibrary = { showFilesRequested = true; tab = AppTab.LIBRARY },
-                                libraryFolder = workingLibraries.choices.firstOrNull { it.current }?.label
-                                    ?.takeIf { workingLibraries.enabled },
-                                onChangeLibrary = { settingsPage = "Libraries"; tab = AppTab.SETTINGS },
+                                libraryFolder = activeLibrary?.takeIf { workingLibraries.enabled },
+                                onChangeLibrary = { switchingLibrary = true },
                                 notificationAccess = notificationAccess,
                                 notificationError = notificationError,
                                 onNotificationAccess = onNotificationAccess,
@@ -260,7 +265,8 @@ fun ComicArchiverAppRoot(
                                 onCloseFolder = onCloseFolder, onFolderQuery = onFolderQuery, onOpenFolderFile = onOpenFolderFile,
                                 actionsEnabled = state.workspaceReady && !state.libraryBusy && !state.siteBusy,
                                 compactEditing = compactEditing,
-                                onWorkingLibrary = if (workingLibraries.enabled) ({ settingsPage = "Libraries"; tab = AppTab.SETTINGS }) else null,
+                                activeLibrary = activeLibrary,
+                                onWorkingLibrary = if (workingLibraries.enabled) ({ switchingLibrary = true }) else null,
                                 showFilesRequested = showFilesRequested,
                                 onFilesRequestConsumed = { showFilesRequested = false },
                                 requestedProvider = requestedComicsProvider,
@@ -320,6 +326,7 @@ fun ComicArchiverAppRoot(
                 }
             }
             if (!compactEditing) MainNavigation(tab) { selected ->
+                switchingLibrary = false
                 if (tab.underSettings() && selected == AppTab.SETTINGS) settingsPage = "Overview"
                 tab = selected
             }

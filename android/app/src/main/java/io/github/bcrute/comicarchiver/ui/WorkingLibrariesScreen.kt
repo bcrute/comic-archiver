@@ -6,7 +6,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
+import io.github.bcrute.comicarchiver.runtime.WorkingLibraryChoice
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -21,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,13 +49,23 @@ data class WorkingLibraryActions(val load: () -> Unit = {}, val pick: () -> Unit
     val retry: () -> Unit = {}, val select: (String) -> Unit = {}, val refresh: () -> Unit = {},
     val rename: (String, String) -> Unit = { _, _ -> })
 
+internal fun WorkingLibrariesState.displayName(choice: WorkingLibraryChoice): String =
+    if (choices.count { it.label.equals(choice.label, ignoreCase = true) } > 1)
+        say("libraries.working_copy", "label" to choice.label, "value" to (choices.indexOf(choice) + 1))
+    else choice.label
+
+@Composable
+internal fun ActiveLibraryRow(name: String?, onSwitch: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name?.let { say("libraries.active_name", "name" to it) } ?: say("app.library"),
+            Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = onSwitch) { Text(say("libraries.switch_library")) }
+    }
+}
+
 @Composable
 fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibraryActions) {
     LaunchedEffect(Unit) { actions.load() }
-    val names = state.choices.groupingBy { it.label.lowercase(Locale.ROOT) }.eachCount()
-    fun displayName(index: Int): String = state.choices[index].let {
-        if ((names[it.label.lowercase(Locale.ROOT)] ?: 0) > 1) say("libraries.working_copy", "label" to it.label, "value" to (index + 1)) else it.label
-    }
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf("") }
     var requestedName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -65,8 +86,7 @@ fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibrary
             title = { Text(say("libraries.rename_library")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(displayName(renameIndex))
-                    Text(say("libraries.choose_a_name_for_this_working"))
+                    Text(state.displayName(choice))
                     OutlinedTextField(value = draft, onValueChange = { draft = it.take(120); requestedName = null },
                         label = { Text(say("libraries.library_name")) }, singleLine = true, enabled = !state.loading,
                         isError = duplicate, modifier = Modifier.fillMaxWidth())
@@ -84,12 +104,19 @@ fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibrary
             },
         )
     }
+    val renameChoice: (WorkingLibraryChoice) -> Unit = { choice ->
+        renameId = choice.id
+        draft = choice.label
+        requestedName = null
+    }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp).testTag("working-libraries"),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text(say("cloud.working_libraries"), style = MaterialTheme.typography.headlineSmall)
             Text(say("libraries.choose_the_library_used_for_saving"))
-            Text(say("libraries.folder_browsing_in_library_is_separate"))
+        }
+        state.choices.firstOrNull { it.current }?.let { choice ->
+            item(key = choice.id) { LibraryChoiceRow(state, choice, actions) { renameChoice(choice) } }
         }
         state.message?.let { item { Text(it) } }
         if (state.loading || state.busy && state.phase != WorkingLibraryPhase.PREVIEW) item {
@@ -117,7 +144,7 @@ fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibrary
                 val size = workingBytes(preview.knownBytes)
                 Text(if (preview.unknownSizes > 0) say("libraries.files_to_check_plus_files_with", "files" to preview.files, "size" to size) else say("libraries.files_to_check", "files" to preview.files, "size" to size))
                 Text(say("libraries.the_source_stays_unchanged_this_phone"))
-                Text(say("libraries.new_downloads_stay_in_this_working"))
+                Text(say("libraries.import_sign_in"))
                 if (preview.empty) Text(say("libraries.this_location_is_empty_starting_saving"))
                 if (preview.refreshedCopy || preview.existingCopy) Text(say("libraries.refreshing_creates_a_new_copy_from"))
                 if (state.pending) Text(say("libraries.continue_the_held_capture_refresh_from"))
@@ -136,33 +163,52 @@ fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibrary
             OutlinedButton(onClick = actions.pick) { Text(say("libraries.choose_source_folder_again")) }
             OutlinedButton(onClick = actions.discard) { Text(say("libraries.discard_held_copy")) }
         }
+
+        items(state.choices.filterNot { it.current }, key = { it.id }) { choice ->
+            LibraryChoiceRow(state, choice, actions) { renameChoice(choice) }
+        }
         if (!state.pending && !state.busy && !state.loading) item {
             Button(onClick = actions.pick, modifier = Modifier.fillMaxWidth()) { Text(say("libraries.choose_working_library_folder")) }
-            if (state.choices.any { it.current && it.hasSource })
-                OutlinedButton(onClick = actions.refresh, modifier = Modifier.fillMaxWidth()) { Text(say("libraries.refresh_from_source_folder")) }
             if (state.phase == WorkingLibraryPhase.FAILED)
                 OutlinedButton(onClick = actions.load) { Text(say("libraries.reload_library_choices")) }
         }
-        itemsIndexed(state.choices, key = { _, choice -> choice.id }) { index, choice ->
-            val title = displayName(index)
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                if (choice.current) Text(say("libraries.current_working_library"))
-                if (!choice.available) Text(say("libraries.this_working_copy_is_unavailable_existing"))
-                OutlinedButton(onClick = { actions.select(choice.id) },
-                    enabled = !state.busy && !state.pending && !state.loading && choice.available,
-                    modifier = Modifier.semantics {
-                        contentDescription = if (choice.current) say("libraries.reopen_working_library", "title" to title)
-                            else say("libraries.use_working_library", "title" to title)
-                    }) {
-                    Text(if (choice.current) say("libraries.reopen_working_library_2") else say("libraries.use_this_working_library"))
+    }
+}
+
+@Composable
+private fun LibraryChoiceRow(state: WorkingLibrariesState, choice: WorkingLibraryChoice,
+                            actions: WorkingLibraryActions, onRename: () -> Unit) {
+    val title = state.displayName(choice)
+    val ready = !state.busy && !state.pending && !state.loading
+    var menu by remember(choice.id) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (choice.current) {
+            Text(say("libraries.active_name", "name" to title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        } else {
+            OutlinedButton(onClick = { actions.select(choice.id) }, enabled = ready && choice.available,
+                modifier = Modifier.weight(1f).semantics { contentDescription = say("libraries.use_working_library", "title" to title) }) {
+                Text(title)
+            }
+        }
+        Box {
+            IconButton(onClick = { menu = true }, enabled = ready) {
+                Icon(Icons.Default.MoreVert, contentDescription = say("libraries.options_for", "title" to title))
+            }
+            DropdownMenu(menu && ready, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(say("libraries.rename")) }, onClick = {
+                    menu = false
+                    onRename()
+                })
+                if (choice.current) {
+                    DropdownMenuItem(text = { Text(say("libraries.reopen_working_library_2")) },
+                        enabled = choice.available, onClick = { menu = false; actions.select(choice.id) })
+                    if (choice.hasSource) DropdownMenuItem(text = { Text(say("libraries.refresh_from_source_folder")) },
+                        onClick = { menu = false; actions.refresh() })
                 }
-                TextButton(onClick = { renameId = choice.id; draft = choice.label; requestedName = null },
-                    enabled = !state.busy && !state.pending && !state.loading,
-                    modifier = Modifier.semantics { contentDescription = say("libraries.rename_working_library", "title" to title) }) { Text(say("libraries.rename")) }
             }
         }
     }
+    if (!choice.available) Text(say("libraries.this_working_copy_is_unavailable_existing"))
 }
 
 private fun workingBytes(value: Long) = String.format(Locale.ROOT, "%.1f MiB", value / (1024.0 * 1024.0))

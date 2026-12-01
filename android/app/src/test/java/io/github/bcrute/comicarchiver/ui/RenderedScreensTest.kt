@@ -288,7 +288,7 @@ class RenderedScreensTest {
         show()
         // The saved library over every site comes first, with the two buttons that reach them all.
         compose.onNodeWithText("1,210").assertIsDisplayed()
-        compose.onNodeWithText("Open library folder").assertIsDisplayed()
+        compose.onNodeWithText("View saved files").assertIsDisplayed()
         compose.onNodeWithText("Start all").assertIsEnabled()
         compose.onNodeWithText("Pause all").assertDoesNotExist()
         // One card for each site, in the sites' order: no site is chosen first.
@@ -612,7 +612,8 @@ class RenderedScreensTest {
         }
         library()
         val catalogBeforeFolder = controller.catalogRequests.toList()
-        compose.onNodeWithText("Folder").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Library options").performClick()
+        compose.onNodeWithText("Browse another folder").performClick()
         compose.onNodeWithText("Open library folder").performScrollTo().performClick()
         assertEquals(1, folder)
         assertEquals(1, load)
@@ -787,8 +788,8 @@ class RenderedScreensTest {
 
     private fun episodes() {
         compose.onNodeWithTag("nav-library").performClick()
-        compose.onNodeWithTag("library-views").performScrollToNode(hasText("Episodes"))
-        compose.onNodeWithText("Episodes").performClick()
+        compose.onNodeWithContentDescription("Library options").performClick()
+        compose.onNodeWithText("Choose downloads").performClick()
     }
 
     @Test fun recordedEpisodesOpenBySiteThenSeriesInTheDesktopsWords() {
@@ -1150,25 +1151,27 @@ class RenderedScreensTest {
             })) } }
         // Scroll the lazy container so each item is located after composition;
         // repeatedly scrolling a retained child can chase its recycled bounds.
-        for (description in listOf("Use working library: Library · working copy 2",
-            "Use working library: Library · working copy 3")) {
+        for (description in listOf("Switch to Library · working copy 2",
+            "Switch to Library · working copy 3")) {
             compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(description))
             compose.onNodeWithContentDescription(description).assertIsDisplayed()
         }
-        val rename = "Rename working library: Library · working copy 3"
+        val rename = "Options for Library · working copy 3"
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(rename))
         compose.onNodeWithContentDescription(rename).performClick()
+        compose.onNodeWithText("Rename").performClick()
         compose.onNodeWithText("Library name").performTextReplacement("Cancelled")
         compose.onNodeWithText("Cancel").performClick()
         assertTrue(renamed.isEmpty())
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(rename))
         compose.onNodeWithContentDescription(rename).performClick()
+        compose.onNodeWithText("Rename").performClick()
         compose.onNodeWithText("Library name").performTextReplacement("original")
         compose.onNodeWithText("Save name").assertIsNotEnabled()
         compose.onNodeWithText("Library name").performTextReplacement("Illustrated reader")
         compose.onNodeWithText("Save name").performClick()
         compose.onNodeWithText("Rename library").assertDoesNotExist()
-        val renamedChoice = "Use working library: Illustrated reader"
+        val renamedChoice = "Switch to Illustrated reader"
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(renamedChoice))
         compose.onNodeWithContentDescription(renamedChoice).performClick()
         assertEquals(listOf("illustrated" to "Illustrated reader"), renamed)
@@ -1184,10 +1187,13 @@ class RenderedScreensTest {
         )
         compose.setContent { MaterialTheme { WorkingLibrariesScreen(
             WorkingLibrariesState(enabled = true, choices = choices), WorkingLibraryActions(select = { selected.add(it) })) } }
+        compose.onNodeWithText("Active library: Original library").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Options for Original library").performClick()
+        compose.onNodeWithText("Reopen library").performClick()
+        assertEquals(listOf("default"), selected)
         for ((description, id) in listOf(
-            "Reopen working library: Original library" to "default",
-            "Use working library: Reading copy" to "copy-one",
-            "Use working library: Reading copy (copy 2)" to "copy-two",
+            "Switch to Reading copy" to "copy-one",
+            "Switch to Reading copy (copy 2)" to "copy-two",
         )) {
             compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(description))
             compose.onNodeWithContentDescription(description).assertIsDisplayed().assertIsEnabled()
@@ -1205,8 +1211,8 @@ class RenderedScreensTest {
         ))
         val state = mutableStateOf(initial)
         compose.setContent { MaterialTheme { WorkingLibrariesScreen(state.value, WorkingLibraryActions(select = { selected.add(it) })) } }
-        val current = "Reopen working library: Original library"
-        val unavailable = "Use working library: Retained copy"
+        val current = "Options for Original library"
+        val unavailable = "Switch to Retained copy"
         for (blocked in listOf(initial.copy(pending = true), initial.copy(loading = true),
             initial.copy(phase = WorkingLibraryPhase.SELECTING))) {
             compose.runOnIdle { state.value = blocked }
@@ -1221,6 +1227,7 @@ class RenderedScreensTest {
         compose.onNodeWithContentDescription(unavailable).assertIsNotEnabled()
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(current))
         compose.onNodeWithContentDescription(current).assertIsEnabled().performClick()
+        compose.onNodeWithText("Reopen library").performClick()
         assertEquals(listOf("default"), selected)
     }
 

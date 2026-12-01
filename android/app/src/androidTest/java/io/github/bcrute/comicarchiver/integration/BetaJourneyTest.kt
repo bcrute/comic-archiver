@@ -340,17 +340,16 @@ class BetaJourneyTest {
             for (input in original.library.resolve(".archive-state/provenance").listFiles().orEmpty()) file(provenance, input.name, input.readBytes())
             file(directory(source, ".comic-session"), "import-secret.json", "SOURCE_COOKIE_MUST_STAY_HERE".toByteArray())
             file(directory(source, ".comic-automation"), "source-queue.json", "SOURCE_QUEUE_MUST_NOT_RUN".toByteArray())
-            openLibraryOptions()
-            click("Change working library")
+            click("Switch library")
             await("working choices") { !app.workingLibraries.state.value.loading }
-            click("Choose working library folder")
+            click("Add library from folder")
             openFixtureRoot()
             nativeClick(By.text("Integration working library"), "Integration working library")
             nativeClick(By.text(Pattern.compile("(?i)(use this folder|select)")), "Use this working library folder")
             clickIfPresent(By.text(Pattern.compile("(?i)allow")), 2_000)
             await("working source preview", 30_000) { app.workingLibraries.state.value.phase == WorkingLibraryPhase.PREVIEW }
             assertEquals(original.libraryId, app.workspace.libraryId)
-            click("Copy, verify and use")
+            click("Use new library")
             await("verified working copy selected", 60_000) { app.workspace.libraryId != original.libraryId &&
                 !app.controller.state.value.libraryBusy && app.workingLibraries.state.value.phase == WorkingLibraryPhase.IDLE }
             newId = app.workspace.libraryId
@@ -396,8 +395,8 @@ class BetaJourneyTest {
                 val observed = requireNotNull(app.contentResolver.openInputStream(uri)).use { hash(it.readBytes()) }
                 assertEquals(expected, observed)
             }
-            openSetting("Working libraries")
-            click("Use this working library") // Only the retained original is not current.
+            openSetting("Manage libraries")
+            nativeClick(By.desc("Switch to This device"), "Switch to original library")
             await("original working library restored") { app.workspace.libraryId == original.libraryId && !app.controller.state.value.libraryBusy }
             await("original account restored without a new sign-in", 30_000) {
                 app.controller.state.value.signIn is SignInState.SignedIn

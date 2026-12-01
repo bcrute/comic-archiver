@@ -54,15 +54,14 @@ class WorkingLibraryActivityTest {
     }
     private fun enterPreview() {
         compose.onNode(hasText("Library") and hasClickAction()).performClick()
-        compose.onNodeWithContentDescription("Library options").performClick()
-        compose.onNodeWithText("Change working library").performClick()
-        compose.onNodeWithText("Working libraries").assertIsDisplayed()
+        compose.onNodeWithText("Switch library").performClick()
+        compose.onNodeWithText("Manage libraries").assertIsDisplayed()
         val ticket = pickerTicket()
         compose.runOnIdle { app.workingLibraries.picked(source, ticket) }
         await { app.workingLibraries.state.value.phase == WorkingLibraryPhase.PREVIEW }
     }
     private fun confirm() {
-        compose.onNodeWithText("Copy, verify and use").performScrollTo().performClick()
+        compose.onNodeWithText("Use new library").performScrollTo().performClick()
         await { !app.controller.state.value.libraryBusy && app.workingLibraries.state.value.phase == WorkingLibraryPhase.IDLE }
     }
 
@@ -73,6 +72,7 @@ class WorkingLibraryActivityTest {
         val exports = app.exports
         val surface = app.surfaces.last()
         enterPreview()
+        compose.onNodeWithText("New copies need their own site sign-in.").performScrollTo().assertIsDisplayed()
         assertEquals(0, app.sourceDocuments.opens.get()); assertNull(app.libraryLocations.pending())
         assertEquals(original.libraryId, app.controller.state.value.libraryId)
         compose.runOnIdle { app.controller.go() }
@@ -87,7 +87,8 @@ class WorkingLibraryActivityTest {
         // The new library's export panel and sign-in surface are made just after the switch settles.
         await { app.exports !== exports && app.surfaces.last() !== surface }
         assertEquals(0, app.wire.count("go")); assertEquals(0, app.wire.count("worker_start"))
-        compose.runOnIdle { app.workingLibraries.select("default") }
+        compose.onNodeWithText("Active library: ${app.libraryLocations.current().label}").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Switch to This device").performScrollTo().performClick()
         await { app.controller.state.value.libraryId == "default" && !app.controller.state.value.libraryBusy }
         assertSame(exports, app.exports); assertEquals("retained original", sentinel.readText())
         assertTrue(selected.library.resolve("Series/chapter.cbz").isFile)
@@ -107,9 +108,10 @@ class WorkingLibraryActivityTest {
         await { app.controller.state.value.download is DownloadState.Running }
         val prepared = app.wire.count("prepare_workspace")
         val stopped = app.wire.count("worker_stop")
-        val rename = "Rename working library: $oldName"
+        val rename = "Options for $oldName"
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(rename))
         compose.onNodeWithContentDescription(rename).performClick()
+        compose.onNodeWithText("Rename").performClick()
         compose.onNodeWithText("Library name").performTextReplacement("Named current library")
         compose.onNodeWithText("Save name").performClick()
         await { !app.workingLibraries.state.value.loading && app.libraryLocations.current().label == "Named current library" }
@@ -161,6 +163,7 @@ class WorkingLibraryActivityTest {
         val oldBytes = previous.library.resolve("Series/chapter.cbz").readBytes()
         val phoneOnly = previous.library.resolve("Phone only/keep.cbz").apply { parentFile!!.mkdirs(); writeText("phone only") }
         app.sourceDocuments.updateChapter("refreshed source bytes".toByteArray())
+        compose.onNodeWithContentDescription("Options for ${app.libraryLocations.current().label}").performClick()
         compose.onNodeWithText("Refresh from source folder").performScrollTo().performClick()
         await { app.workingLibraries.state.value.phase == WorkingLibraryPhase.PREVIEW }
         confirm()
@@ -179,9 +182,8 @@ class WorkingLibraryActivityTest {
         assertFalse(app.controller.state.value.workspaceReady)
         assertFalse(missing.missing.exists()); assertEquals(0, app.wire.count("prepare_workspace"))
         compose.onNode(hasText("Library") and hasClickAction()).performClick()
-        compose.onNodeWithContentDescription("Library options").performClick()
-        compose.onNodeWithText("Change working library").performClick()
-        compose.onNodeWithText("Working libraries").assertIsDisplayed()
+        compose.onNodeWithText("Switch library").performClick()
+        compose.onNodeWithText("Manage libraries").assertIsDisplayed()
         // Opening the list reads it again, and a choice made while it is still being read is
         // ignored: wait for the read, as a person waits for the list to appear.
         await { !app.workingLibraries.state.value.loading }
