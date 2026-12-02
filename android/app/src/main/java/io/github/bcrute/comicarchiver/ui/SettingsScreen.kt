@@ -231,7 +231,10 @@ private fun CountLine(index: Int, cells: List<String>, heading: Boolean = false)
     Row(Modifier.fillMaxWidth().then(band).padding(horizontal = 8.dp, vertical = if (heading) 4.dp else 8.dp)
         .semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         val style = if (heading) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyLarge
-        Text(cells[0], Modifier.weight(1f), style = style)
-        cells.drop(1).forEach { Text(it, textAlign = TextAlign.End, style = style) }
+        Text(cells[0], Modifier.weight(2f), style = style)
+        // Saved and Pending need the same column boundaries in every row. A lone
+        // issue count already ends at the table edge, leaving room for its label.
+        val countWidth = if (cells.size == 3) Modifier.weight(1f) else Modifier
+        cells.drop(1).forEach { Text(it, countWidth, textAlign = TextAlign.End, style = style) }
     }
 }

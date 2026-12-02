@@ -775,6 +775,11 @@ class RenderedScreensTest {
         compose.onNodeWithText("Tapas episodes").performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Free") and hasText("1,200") and hasText("7")).assertExists()
         compose.onNode(hasText("Bought / unlocked") and hasText("4") and hasText("—")).assertExists()
+        fun rightEdge(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot().right
+        assertEquals(rightEdge("Saved"), rightEdge("1,200"))
+        assertEquals(rightEdge("Saved"), rightEdge("4"))
+        assertEquals(rightEdge("Pending"), rightEdge("7"))
+        assertEquals(rightEdge("Pending"), rightEdge("—"))
         compose.onNodeWithText("No recorded issues").assertExists()
         // Another site's issues are not this one's.
         compose.onNodeWithText("Incomplete content").assertDoesNotExist()
