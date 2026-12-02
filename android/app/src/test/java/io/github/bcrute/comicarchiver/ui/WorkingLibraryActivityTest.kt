@@ -3,6 +3,7 @@ package io.github.bcrute.comicarchiver.ui
 import android.net.Uri
 import android.os.Looper
 import android.provider.DocumentsContract.Document
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isPopup
@@ -173,11 +174,15 @@ class WorkingLibraryActivityTest {
         await { !app.controller.state.value.siteBusy && !app.controller.state.value.workspaceReady }
         compose.onNodeWithTag("nav-library").performClick()
         compose.onNodeWithText("Switch library").performClick()
+        compose.onNodeWithText("Manage libraries").assertIsDisplayed()
         await { !app.workingLibraries.state.value.loading }
         val retry = "Retry opening ${app.libraryLocations.current().label}"
         app.workspaceUnavailable = false
-        compose.onNodeWithContentDescription(retry).performScrollTo().performClick()
-        await { app.controller.state.value.workspaceReady && !app.controller.state.value.libraryBusy }
+        compose.onNodeWithContentDescription(retry).performScrollTo().assertIsEnabled().performClick()
+        await { !app.controller.state.value.libraryBusy }
+        val state = app.controller.state.value
+        assertTrue("Retry left ${app.workingLibraries.state.value.phase} with ${state.notice}; " +
+            "workspace preparations: ${app.wire.count("prepare_workspace")}", state.workspaceReady)
         compose.onNodeWithContentDescription(retry).assertDoesNotExist()
         assertEquals("default", app.libraryLocations.activeId())
         assertEquals(0, app.wire.count("go"))
