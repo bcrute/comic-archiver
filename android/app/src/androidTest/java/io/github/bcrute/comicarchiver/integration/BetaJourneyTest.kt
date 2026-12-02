@@ -17,8 +17,6 @@ import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiScrollable
-import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import androidx.core.content.FileProvider
 import io.github.bcrute.comicarchiver.MainActivity
@@ -522,11 +520,15 @@ class BetaJourneyTest {
 
     @Test fun ownershipChecksAndKnownDownloadsHaveSeparateEstimates() {
         FixtureSafety.requireEmulator()
-        val downloads = UiScrollable(UiSelector().resourceId("downloads-scroll"))
         fun show(text: String) {
             // List-only mode shortens the card and can move the next label above the viewport.
-            if (!downloads.scrollIntoView(UiSelector().textContains(text)) ||
-                !device.hasObject(By.textContains(text))) failure("Downloads text not visible: $text")
+            val selector = By.textContains(text)
+            val downloads = device.findObject(By.res("downloads-scroll")) ?: failure("Downloads not visible")
+            for (direction in listOf(Direction.UP, Direction.DOWN)) {
+                if (device.hasObject(selector)) return
+                downloads.scrollUntil(direction, Until.hasObject(selector))
+            }
+            if (!device.hasObject(selector)) failure("Downloads text not visible: $text")
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             click("Sign in to Tapas")

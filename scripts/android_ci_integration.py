@@ -184,7 +184,7 @@ def run(app, tests, manifest, previous_paid=None):
                         if name == 'finishedRoundNamesPartialAccountList':
                             evidence.append('discovery-card.json')
                         for filename in evidence:
-                            record = subprocess.run([*prefix, 'exec-out', 'run-as', TARGET, 'cat',
+                            record = subprocess.run([*prefix, 'shell', '-T', 'run-as', TARGET, 'cat',
                                                    'files/integration-code/' + filename], capture_output=True, timeout=30)
                             if record.returncode == 0 and record.stdout:
                                 (artifacts / filename).write_bytes(record.stdout)
