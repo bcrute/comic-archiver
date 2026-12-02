@@ -523,12 +523,23 @@ class BetaJourneyTest {
         fun show(text: String) {
             // List-only mode shortens the card and can move the next label above the viewport.
             val selector = By.textContains(text)
-            val downloads = device.findObject(By.res("downloads-scroll")) ?: failure("Downloads not visible")
-            for (direction in listOf(Direction.UP, Direction.DOWN)) {
-                if (device.hasObject(selector)) return
-                downloads.scrollUntil(direction, Until.hasObject(selector))
+            if (device.wait(Until.hasObject(selector), 1_500)) return
+            val bounds = device.findObject(By.res("downloads-scroll"))?.visibleBounds ?: failure("Downloads not visible")
+            val x = bounds.centerX()
+            val top = bounds.top + bounds.height() / 3
+            val bottom = bounds.centerY() + bounds.height() / 6
+            // Use overlapping viewports. A fling can skip the short note between the estimates and the next site.
+            for (step in 0 until 30) {
+                if (device.hasObject(By.res("library-overview"))) break
+                device.swipe(x, top, x, bottom, 36)
             }
-            if (!device.hasObject(selector)) failure("Downloads text not visible: $text")
+            for (step in 0 until 40) {
+                if (device.wait(Until.hasObject(selector), 600)) return
+                if (device.hasObject(By.textStartsWith("Version "))) break
+                device.swipe(x, bottom, x, top, 36)
+            }
+            val card = app.controller.state.value.siteCards.firstOrNull { it.site == "tapas" }
+            failure("Downloads text not visible: $text (Tapas selection: ${card?.chosen}; ${card?.selectionNote})")
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             click("Sign in to Tapas")
