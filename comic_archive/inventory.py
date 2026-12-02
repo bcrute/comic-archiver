@@ -1026,18 +1026,20 @@ class Inventory:
 
     def novel_failures(self, limit):
         fields = 'NULL AS reason, NULL AS tag, NULL AS recorded_at, NULL AS context'
+        order = 'e.observed_at DESC, e.id'
         join = ''
         tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table' "
                                                     "AND name IN ('novel_failures','novel_failure_context')")}
         if 'novel_failures' in tables:
             fields = 'f.reason, f.tag, f.recorded_at, NULL AS context'
+            order = 'f.recorded_at DESC, ' + order
             join = 'LEFT JOIN novel_failures f ON f.episode_id=e.id'
             if 'novel_failure_context' in tables:
                 fields = 'f.reason, f.tag, f.recorded_at, c.context'
                 join += ' LEFT JOIN novel_failure_context c ON c.episode_id=e.id AND c.recorded_at=f.recorded_at'
         return [dict(row) for row in self.db.execute(f'''SELECT e.id, e.series_id, {fields}
             FROM episodes e {join} WHERE e.status='unsupported' AND e.error_code='novel_manifest_incomplete'
-            ORDER BY recorded_at DESC, e.observed_at DESC, e.id LIMIT ?''', (limit,))]
+            ORDER BY {order} LIMIT ?''', (limit,))]
 
     def episode_type_counts(self):
         """Recorded episode types, using the index without opening saved files."""
