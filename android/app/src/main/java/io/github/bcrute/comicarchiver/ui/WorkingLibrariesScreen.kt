@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.Alignment
 import io.github.bcrute.comicarchiver.runtime.WorkingLibraryChoice
@@ -175,8 +176,8 @@ private fun LibraryChoiceRow(state: WorkingLibrariesState, choice: WorkingLibrar
                             actions: WorkingLibraryActions, onRename: () -> Unit) {
     val title = state.displayName(choice)
     val ready = !state.busy && !state.pending && !state.loading
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (choice.current) {
+    if (choice.current) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(say("libraries.active_name", "name" to title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Box {
                 var menu by remember(choice.id) { mutableStateOf(false) }
@@ -192,14 +193,20 @@ private fun LibraryChoiceRow(state: WorkingLibrariesState, choice: WorkingLibrar
                         onClick = { menu = false; actions.refresh() })
                 }
             }
-        } else {
-            OutlinedButton(onClick = { actions.select(choice.id) }, enabled = ready && choice.available,
-                modifier = Modifier.weight(1f).semantics { contentDescription = say("libraries.use_working_library", "title" to title) }) {
-                Text(title)
-            }
-            TextButton(onClick = onRename, enabled = ready,
-                modifier = Modifier.semantics { contentDescription = say("libraries.rename_named", "title" to title) }) {
-                Text(say("libraries.rename"))
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HorizontalDivider()
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { actions.select(choice.id) }, enabled = ready && choice.available,
+                    modifier = Modifier.semantics { contentDescription = say("libraries.use_working_library", "title" to title) }) {
+                    Text(say("libraries.use_this_library"))
+                }
+                TextButton(onClick = onRename, enabled = ready,
+                    modifier = Modifier.semantics { contentDescription = say("libraries.rename_named", "title" to title) }) {
+                    Text(say("libraries.rename"))
+                }
             }
         }
     }

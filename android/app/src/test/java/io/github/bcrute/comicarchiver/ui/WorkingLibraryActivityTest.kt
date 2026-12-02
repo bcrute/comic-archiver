@@ -74,7 +74,7 @@ class WorkingLibraryActivityTest {
         val exports = app.exports
         val surface = app.surfaces.last()
         enterPreview()
-        compose.onNodeWithText("Each library has its own files and settings. Your site sign-ins stay on this phone.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("New downloads go to the active library. Your site sign-ins stay on this phone.").performScrollTo().assertIsDisplayed()
         assertEquals(0, app.sourceDocuments.opens.get()); assertNull(app.libraryLocations.pending())
         assertEquals(original.libraryId, app.controller.state.value.libraryId)
         compose.runOnIdle { app.controller.go() }
@@ -90,7 +90,8 @@ class WorkingLibraryActivityTest {
         await { app.exports !== exports && app.surfaces.last() !== surface }
         assertEquals(0, app.wire.count("go")); assertEquals(0, app.wire.count("worker_start"))
         compose.onNodeWithText("Active library: ${app.libraryLocations.current().label}").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithContentDescription("Switch to This device").performScrollTo().performClick()
+        compose.onNodeWithText("This device").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Use this library") and hasContentDescription("Switch to This device")).performScrollTo().performClick()
         await { app.controller.state.value.libraryId == "default" && !app.controller.state.value.libraryBusy }
         assertSame(exports, app.exports); assertEquals("retained original", sentinel.readText())
         assertTrue(selected.library.resolve("Series/chapter.cbz").isFile)
