@@ -17,6 +17,8 @@ import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiScrollable
+import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import androidx.core.content.FileProvider
 import io.github.bcrute.comicarchiver.MainActivity
@@ -520,6 +522,12 @@ class BetaJourneyTest {
 
     @Test fun ownershipChecksAndKnownDownloadsHaveSeparateEstimates() {
         FixtureSafety.requireEmulator()
+        val downloads = UiScrollable(UiSelector().resourceId("downloads-scroll"))
+        fun show(text: String) {
+            // List-only mode shortens the card and can move the next label above the viewport.
+            if (!downloads.scrollIntoView(UiSelector().textContains(text)) ||
+                !device.hasObject(By.textContains(text))) failure("Downloads text not visible: $text")
+        }
         ActivityScenario.launch(MainActivity::class.java).use {
             click("Sign in to Tapas")
             nativeClick(By.text("Sign in to fixture"), "Fixture sign-in", 20_000)
@@ -541,9 +549,9 @@ class BetaJourneyTest {
                         it.save == "8,824 episodes to save" && it.saveTime == "~18 hr" && it.space == "~176 GB"
                 } == true
             }
-            click(By.textContains("~176 GB"), "space for known episodes")
+            show("~176 GB")
             assertTrue(device.takeScreenshot(evidence.resolve("remaining-downloads.png")))
-            click(By.textContains("No picks needed."), "automatic ownership selection")
+            show("No picks needed.")
             assertTrue(device.hasObject(By.textContains("Search all 619 series for unlocks")))
             assertTrue(device.takeScreenshot(evidence.resolve("paid-scope-files.png")))
             InstrumentationRegistry.getInstrumentation().runOnMainSync { controller.listPreference("tapas", "list") }
@@ -552,11 +560,9 @@ class BetaJourneyTest {
                     it.listOnly && it.work?.let { work -> work.checkTime == "~2 hr" && work.save.isEmpty() && work.space.isEmpty() } == true
                 } == true
             }
-            click(By.textContains("Choose Episode files to save them automatically."), "ownership listing only")
+            show("Choose Episode files to save them automatically.")
             assertTrue(device.takeScreenshot(evidence.resolve("paid-scope-list.png")))
-            // Return to the estimates above the selection after capturing the lower half of the card.
-            device.findObjects(By.scrollable(true)).maxByOrNull { it.visibleBounds.height() }?.scroll(Direction.UP, 1f)
-            click(By.textContains("618 series to check"), "remaining checks")
+            show("618 series to check")
             assertFalse(device.hasObject(By.textContains("~176 GB")))
             assertTrue(device.takeScreenshot(evidence.resolve("remaining-list-only.png")))
             assertEquals(0, observe().getInt("asset_requests"))

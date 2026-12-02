@@ -136,6 +136,14 @@ def run(app, tests, manifest, previous_paid=None):
                 kind = checked('emulator-build-type.json', [*prefix, 'shell', 'getprop', 'ro.build.type'], timeout=30)
                 if kind['tail'].strip() not in {'userdebug', 'eng'}:
                     raise ValueError('WebView override is only for a disposable development emulator')
+                # Digital Wellbeing can crash when the emulator switches WebView and cover the app under test.
+                wellbeing = 'com.google.android.apps.wellbeing'
+                packages = checked('wellbeing-present.json', [*prefix, 'shell', 'pm', 'list', 'packages', wellbeing], timeout=30)
+                if f'package:{wellbeing}' in packages['tail'].splitlines():
+                    disabled = checked('wellbeing-disabled.json', [*prefix, 'shell', 'pm', 'disable-user', '--user', '0',
+                                                                   wellbeing], timeout=30)
+                    if 'disabled-user' not in disabled['tail']:
+                        raise RuntimeError('Digital Wellbeing is still enabled on the disposable emulator')
                 checked('stop-before-provider-update.json', [*prefix, 'shell', 'am', 'force-stop', TARGET], timeout=30)
                 checked('webview-install.json', [*prefix, 'install', '-r', '-t', provider], timeout=240)
                 selected = checked('webview-select.json', [*prefix, 'shell', 'cmd', 'webviewupdate',
@@ -172,12 +180,14 @@ def run(app, tests, manifest, previous_paid=None):
                                          timeout=20, keep_bytes=32000)
                         if details['returncode'] == 0:
                             save(label + '-diagnostic.json', details)
+                        evidence = ['timeout.png', 'timeout-hierarchy.xml']
                         if name == 'finishedRoundNamesPartialAccountList':
-                            for filename in ('timeout.png', 'timeout-hierarchy.xml', 'discovery-card.json'):
-                                record = subprocess.run([*prefix, 'exec-out', 'run-as', TARGET, 'cat',
-                                                         'files/integration-code/' + filename], capture_output=True, timeout=30)
-                                if record.returncode == 0:
-                                    (artifacts / filename).write_bytes(record.stdout)
+                            evidence.append('discovery-card.json')
+                        for filename in evidence:
+                            record = subprocess.run([*prefix, 'exec-out', 'run-as', TARGET, 'cat',
+                                                   'files/integration-code/' + filename], capture_output=True, timeout=30)
+                            if record.returncode == 0 and record.stdout:
+                                (artifacts / filename).write_bytes(record.stdout)
                         raise RuntimeError('Android library journey failed: ' + label)
                     checked(label + '-stop.json', [*prefix, 'shell', 'am', 'force-stop', TARGET], timeout=30)
 
