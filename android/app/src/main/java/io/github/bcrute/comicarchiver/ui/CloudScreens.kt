@@ -110,7 +110,7 @@ fun SettingsPages(state: AppState, onTheme: (AppTheme) -> Unit, onWifiOnly: (Boo
         if (!compactEditing) TextButton(onClick = { choose("Overview") }) { Text(say("app.all_settings")) }
         when (page) {
             "Comics folder" -> Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { comicsFolder() }
-            "Libraries" -> WorkingLibrariesScreen(workingLibraries, workingLibraryActions)
+            "Libraries" -> WorkingLibrariesScreen(workingLibraries, workingLibraryActions, state.failedLibraryId)
             "Downloads" -> SettingsScreen(state.settings, state.settingsBusy || state.siteBusy || state.libraryBusy || state.signOutPending || !state.workspaceReady,
                 state.download is DownloadState.Running || state.download is DownloadState.Planning,
                 state.settingsNotice, onWifiOnly, onSpeed, onRefresh, state.theme, onTheme,

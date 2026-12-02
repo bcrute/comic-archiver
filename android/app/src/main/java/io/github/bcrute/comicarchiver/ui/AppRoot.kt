@@ -205,7 +205,7 @@ fun ComicArchiverAppRoot(
                 val shownSite = if (tab == AppTab.SAVING) "" else state.site
                 if (switchingLibrary) {
                     if (!compactEditing) TextButton(onClick = { switchingLibrary = false }) { Text(say("dashboard.done")) }
-                    WorkingLibrariesScreen(workingLibraries, workingLibraryActions)
+                    WorkingLibrariesScreen(workingLibraries, workingLibraryActions, state.failedLibraryId)
                 } else tabState.SaveableStateProvider(if (state.libraryId == "default") "$shownSite:${tab.name}" else "${state.libraryId}:$shownSite:${tab.name}") {
                     when (tab) {
                         AppTab.SAVING -> if (routeFor(state.signIn) == RootRoute.SIGN_IN) {

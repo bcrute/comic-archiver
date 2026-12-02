@@ -168,6 +168,21 @@ class WorkingLibraryActivityTest {
         assertEquals(0, app.wire.count("go"))
     }
 
+    @Test @Config(application = UnavailableWorkingFlowTestApp::class)
+    fun retryOpensTheFailedActiveLibraryAndDisappearsWithoutStartingDownloads() {
+        await { !app.controller.state.value.siteBusy && !app.controller.state.value.workspaceReady }
+        compose.onNodeWithTag("nav-library").performClick()
+        compose.onNodeWithText("Switch library").performClick()
+        await { !app.workingLibraries.state.value.loading }
+        val retry = "Retry opening ${app.libraryLocations.current().label}"
+        app.workspaceUnavailable = false
+        compose.onNodeWithContentDescription(retry).performScrollTo().performClick()
+        await { app.controller.state.value.workspaceReady && !app.controller.state.value.libraryBusy }
+        compose.onNodeWithContentDescription(retry).assertDoesNotExist()
+        assertEquals("default", app.libraryLocations.activeId())
+        assertEquals(0, app.wire.count("go"))
+    }
+
     @Test fun sourceRefreshCreatesANewCopyAndKeepsPhoneOnlyFilesInThePreviousOne() {
         ready(); enterPreview(); confirm()
         val previous = app.workspace
@@ -226,6 +241,7 @@ class WorkingLibraryActivityTest {
 
 open class WorkingFlowTestApp : SwitchTestApp() {
     internal val sourceDocuments = WorkingFlowDocuments()
+    @Volatile var workspaceUnavailable = false
     @Volatile var refuseManagedRoot = false
     @Volatile var holdCatalog = false
     val catalogEntered = CountDownLatch(1)
@@ -233,6 +249,8 @@ open class WorkingFlowTestApp : SwitchTestApp() {
     val catalogFinished = CountDownLatch(1)
     override val bridge: PythonBridge = object : PythonBridge {
         override fun dispatch(op: String, argsJson: String): String {
+            if (op == "prepare_workspace" && workspaceUnavailable)
+                return """{"ok":false,"code":"workspace_unavailable","message":"The library could not be opened."}"""
             if (op == "file_catalog" && holdCatalog) {
                 catalogEntered.countDown(); check(catalogRelease.await(5, TimeUnit.SECONDS)); catalogFinished.countDown()
                 return """{"ok":false,"code":"refused","message":"Old library response"}"""
@@ -257,6 +275,10 @@ open class WorkingFlowTestApp : SwitchTestApp() {
                     .put("cloud_only", 0).put("account_bound", false)))).toString()
         }
     }
+}
+
+class UnavailableWorkingFlowTestApp : WorkingFlowTestApp() {
+    init { workspaceUnavailable = true }
 }
 
 class MissingWorkingFlowTestApp : WorkingFlowTestApp() {

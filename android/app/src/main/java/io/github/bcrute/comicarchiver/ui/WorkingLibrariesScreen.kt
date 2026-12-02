@@ -9,6 +9,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenuItem
@@ -61,7 +65,7 @@ internal fun ActiveLibraryRow(name: String?, onSwitch: () -> Unit) {
 }
 
 @Composable
-fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibraryActions) {
+fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibraryActions, failedLibraryId: String? = null) {
     LaunchedEffect(Unit) { actions.load() }
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf("") }
@@ -113,7 +117,17 @@ fun WorkingLibrariesScreen(state: WorkingLibrariesState, actions: WorkingLibrary
             Text(say("libraries.choose_the_library_used_for_saving"))
         }
         state.choices.firstOrNull { it.current }?.let { choice ->
-            item(key = choice.id) { LibraryChoiceRow(state, choice, actions) { renameChoice(choice) } }
+            item(key = choice.id) {
+                LibraryChoiceRow(state, choice, actions) { renameChoice(choice) }
+                if (choice.id == failedLibraryId && choice.available) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(say("libraries.open_failed"), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                        IconButton(onClick = { actions.select(choice.id) }, enabled = !state.busy && !state.pending && !state.loading) {
+                            Icon(Icons.Default.Refresh, contentDescription = say("libraries.retry_open", "name" to state.displayName(choice)))
+                        }
+                    }
+                }
+            }
         }
         state.message?.let { item { Text(it) } }
         if (state.loading || state.busy && state.phase != WorkingLibraryPhase.PREVIEW) item {
@@ -187,8 +201,6 @@ private fun LibraryChoiceRow(state: WorkingLibrariesState, choice: WorkingLibrar
                 }
                 DropdownMenu(menu && ready, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(say("libraries.rename")) }, onClick = { menu = false; onRename() })
-                    DropdownMenuItem(text = { Text(say("libraries.reopen_working_library_2")) },
-                        enabled = choice.available, onClick = { menu = false; actions.select(choice.id) })
                     if (choice.hasSource) DropdownMenuItem(text = { Text(say("libraries.refresh_from_source_folder")) },
                         onClick = { menu = false; actions.refresh() })
                 }

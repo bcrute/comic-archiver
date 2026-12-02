@@ -17,6 +17,9 @@ import io.github.bcrute.comicarchiver.words.say
  * translate shapes and words.
  */
 
+internal val AppState.failedLibraryId: String?
+    get() = libraryId.takeIf { !workspaceReady && !siteBusy }
+
 /** Controller `Notice` (code + public words) → screen notice. Unknown codes still render. */
 fun Notice.toNoticeUi(): NoticeUi = NoticeUi(
     issue = PublicIssue.fromWireName(code) ?: PublicIssue.JOB_FAILED,

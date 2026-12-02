@@ -1186,9 +1186,7 @@ class RenderedScreensTest {
         compose.setContent { MaterialTheme { WorkingLibrariesScreen(
             WorkingLibrariesState(enabled = true, choices = choices), WorkingLibraryActions(select = { selected.add(it) })) } }
         compose.onNodeWithText("Active library: Original library").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Options for Original library").performClick()
-        compose.onNodeWithText("Reopen library").performClick()
-        assertEquals(listOf("default"), selected)
+        compose.onNodeWithContentDescription("Retry opening Original library").assertDoesNotExist()
         for ((description, id) in listOf(
             "Switch to Reading copy" to "copy-one",
             "Switch to Reading copy (copy 2)" to "copy-two",
@@ -1198,7 +1196,7 @@ class RenderedScreensTest {
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
             assertEquals(id, selected.last())
         }
-        assertEquals(choices.map { it.id }, selected)
+        assertEquals(choices.filterNot { it.current }.map { it.id }, selected)
     }
 
     @Test fun heldBusyAndUnavailableLibrariesKeepContextAndDisableSelection() {
@@ -1208,13 +1206,18 @@ class RenderedScreensTest {
             WorkingLibraryChoice("unavailable", "Retained copy", false, false, true),
         ))
         val state = mutableStateOf(initial)
-        compose.setContent { MaterialTheme { WorkingLibrariesScreen(state.value, WorkingLibraryActions(select = { selected.add(it) })) } }
+        val failedLibrary = mutableStateOf<String?>("default")
+        compose.setContent { MaterialTheme { WorkingLibrariesScreen(state.value, WorkingLibraryActions(select = {
+            selected.add(it)
+            failedLibrary.value = null
+        }), failedLibrary.value) } }
+        val retry = "Retry opening Original library"
         val current = "Options for Original library"
         val unavailable = "Switch to Retained copy"
         for (blocked in listOf(initial.copy(pending = true), initial.copy(loading = true),
             initial.copy(phase = WorkingLibraryPhase.SELECTING))) {
             compose.runOnIdle { state.value = blocked }
-            for (description in listOf(current, unavailable)) {
+            for (description in listOf(current, retry, unavailable)) {
                 compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(description))
                 compose.onNodeWithContentDescription(description).assertIsNotEnabled()
                     .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
@@ -1224,9 +1227,11 @@ class RenderedScreensTest {
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(unavailable))
         compose.onNodeWithContentDescription(unavailable).assertIsNotEnabled()
         compose.onNodeWithTag("working-libraries").performScrollToNode(hasContentDescription(current))
-        compose.onNodeWithContentDescription(current).assertIsEnabled().performClick()
-        compose.onNodeWithText("Reopen library").performClick()
+        compose.onNodeWithText("Couldn’t open this library.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription(retry).assertIsEnabled().performClick()
         assertEquals(listOf("default"), selected)
+        compose.onNodeWithContentDescription(retry).assertDoesNotExist()
+        compose.onNodeWithText("Couldn’t open this library.").assertDoesNotExist()
     }
 
     @Test fun catalogFailureKeepsAnHonestRetryAndHidesStaleRows() {
