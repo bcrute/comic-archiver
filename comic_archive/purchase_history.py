@@ -33,11 +33,12 @@ def _diagnostic_fields(value):
         return {}
     result = {'reason': value['reason']}
     for name, low, high in (('page_index', 0, MAX_PAGES - 1), ('request_page_index', 0, MAX_PAGES - 1),
-                            ('http_status', 100, 599), ('response_code', 100, 599)):
+                            ('http_status', 100, 599), ('response_code', 100, 599),
+                            ('record_count', 0, 1000), ('link_count', 0, 1000)):
         number = value.get(name)
         if type(number) is int and low <= number <= high:
             result[name] = number
-    for name in ('pager_replayed', 'browser_pager_attempted'):
+    for name in ('pager_replayed', 'browser_pager_attempted', 'next_page_offered', 'boundary_verified', 'empty_verified'):
         if type(value.get(name)) is bool:
             result[name] = value[name]
     recorded = value.get('recorded_at')
@@ -347,6 +348,11 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
                          len(found) if isinstance(found, list) else -1,
                          page.get('empty_verified') is True, value['pages'])
                 _unverified_page(value, 'page_records_unverified')
+                value['last_failure'] = _diagnostic_fields(dict(value['last_failure'],
+                    record_count=len(identifiers) if isinstance(identifiers, list) else None,
+                    link_count=len(found) if isinstance(found, list) else None,
+                    next_page_offered=page.get('next_cursor') is not None,
+                    empty_verified=page.get('empty_verified'), boundary_verified=page.get('boundary_verified')))
                 break
             page_identity = page.get('page_identity')
             if not isinstance(page_identity, str) or not re.fullmatch(r'index:(?:0|[1-9][0-9]{0,3})', page_identity):

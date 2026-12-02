@@ -139,6 +139,8 @@ class Inventory:
                     CREATE TABLE IF NOT EXISTS download_paid_series (series_id TEXT PRIMARY KEY);
                     CREATE TABLE IF NOT EXISTS novel_failures (
                         episode_id TEXT PRIMARY KEY, reason TEXT, tag TEXT, recorded_at TEXT NOT NULL);
+                    CREATE TABLE IF NOT EXISTS novel_failure_context (
+                        episode_id TEXT PRIMARY KEY, recorded_at TEXT NOT NULL, context TEXT NOT NULL);
                 """)
                 if not self.db.execute("SELECT 1 FROM settings WHERE key='download_paid_series_seeded'").fetchone():
                     from .download_selection import remember_paid_series
@@ -162,6 +164,12 @@ class Inventory:
                                     "WHERE status='unsupported' AND error_code='novel_manifest_incomplete' "
                                     "AND access_state IN ('tapas_free','tapas_unlocked','tapas_limited','tapas_readable') "
                                     "AND id IN (SELECT episode_id FROM novel_failures WHERE reason='missing_chapter_body')")
+                # Earlier diagnostics identified the anchor tag, without recording its attributes.
+                if self.db.execute("INSERT OR IGNORE INTO settings VALUES ('tapas_bare_anchor_recheck','1')").rowcount:
+                    self.db.execute("UPDATE episodes SET status='queued',error_code=NULL,attempts=0 "
+                                    "WHERE status='unsupported' AND error_code='novel_manifest_incomplete' "
+                                    "AND access_state IN ('tapas_free','tapas_unlocked','tapas_limited','tapas_readable') "
+                                    "AND id IN (SELECT episode_id FROM novel_failures WHERE reason='unsupported_tag' AND tag='a')")
                 # Older footer heuristics rejected complete image streams. Old
                 # untyped failures cannot identify the affected images: give
                 # exhausted accessible failures one new bounded cycle, once.
@@ -468,12 +476,17 @@ class Inventory:
         elif status not in {'queued','failed','downloading'}:
             self.db.execute('DELETE FROM asset_deferrals WHERE episode_id=?', (key,))
         if novel_failure is not None and status == 'unsupported' and error == 'novel_manifest_incomplete':
+            recorded = timestamp()
             self.db.execute('INSERT INTO novel_failures VALUES (?, ?, ?, ?) '
                             'ON CONFLICT(episode_id) DO UPDATE SET reason=excluded.reason, tag=excluded.tag, '
                             'recorded_at=excluded.recorded_at',
-                            (key, novel_failure.get('reason'), novel_failure.get('tag'), timestamp()))
+                            (key, novel_failure.get('reason'), novel_failure.get('tag'), recorded))
+            self.db.execute('DELETE FROM novel_failure_context WHERE episode_id=?', (key,))
+            if novel_failure.get('context'):
+                self.db.execute('INSERT INTO novel_failure_context VALUES (?,?,?)', (key, recorded, novel_failure['context']))
         elif status == 'archived':
             self.db.execute('DELETE FROM novel_failures WHERE episode_id=?', (key,))
+            self.db.execute('DELETE FROM novel_failure_context WHERE episode_id=?', (key,))
         self.db.commit()
         return set_aside
 
@@ -1012,11 +1025,16 @@ class Inventory:
             ORDER BY status,error_code,series_id,episode_order,id LIMIT ?""", (limit,))]
 
     def novel_failures(self, limit):
-        fields = 'NULL AS reason, NULL AS tag, NULL AS recorded_at'
+        fields = 'NULL AS reason, NULL AS tag, NULL AS recorded_at, NULL AS context'
         join = ''
-        if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='novel_failures'").fetchone():
-            fields = 'f.reason, f.tag, f.recorded_at'
+        tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                                    "AND name IN ('novel_failures','novel_failure_context')")}
+        if 'novel_failures' in tables:
+            fields = 'f.reason, f.tag, f.recorded_at, NULL AS context'
             join = 'LEFT JOIN novel_failures f ON f.episode_id=e.id'
+            if 'novel_failure_context' in tables:
+                fields = 'f.reason, f.tag, f.recorded_at, c.context'
+                join += ' LEFT JOIN novel_failure_context c ON c.episode_id=e.id AND c.recorded_at=f.recorded_at'
         return [dict(row) for row in self.db.execute(f'''SELECT e.id, e.series_id, {fields}
             FROM episodes e {join} WHERE e.status='unsupported' AND e.error_code='novel_manifest_incomplete'
             ORDER BY recorded_at DESC, e.observed_at DESC, e.id LIMIT ?''', (limit,))]

@@ -30,6 +30,10 @@ NOVEL_REASONS = frozenset({'unsupported_tag', 'hidden_content', 'table_span_inva
                          'unclosed_chapter_body', 'invalid_chapter_fragment'})
 DIAGNOSTIC_TAGS = frozenset({'script', 'style', 'iframe', 'object', 'embed', 'svg', 'math',
                             'audio', 'video', 'form', 'input', 'button', 'textarea', 'select', 'a', 'other'})
+DIAGNOSTIC_TAGS |= TEXT_TAGS | {'article', 'img'}
+HIDDEN_RULES = ('hidden_attribute', 'display', 'visibility', 'opacity')
+NOVEL_CONTEXTS = {f'{scope}_{rule}' for scope in ('body', 'child') for rule in HIDDEN_RULES} | {
+    'anchor_no_href', 'anchor_empty_href', 'anchor_fragment', 'anchor_web', 'anchor_relative', 'anchor_other_scheme'}
 MAX_ILLUSTRATION_BYTES = 10 * 1024 * 1024
 MAX_ILLUSTRATIONS = 1000
 IMAGE_TYPES = {'.jpg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp'}
@@ -50,12 +54,13 @@ def xml_text(value, quote=True):
     return escape(NOT_XML.sub('', value), quote=quote)
 
 
-def incomplete(reason=None, tag=None):
+def incomplete(reason=None, tag=None, context=None):
     error = UnsupportedContent('Novel reader lacks a complete supported text chapter; its queue is retained.')
     error.code = 'novel_manifest_incomplete'
     error.novel_reason = reason
     if tag is not None:
         error.novel_tag = tag if tag in DIAGNOSTIC_TAGS else 'other'
+    error.novel_context = context
     return error
 
 
@@ -67,7 +72,23 @@ def novel_diagnostics(error):
         result['reason'] = reason
     if isinstance(tag, str) and tag in DIAGNOSTIC_TAGS:
         result['tag'] = tag
+    context = getattr(error, 'novel_context', None)
+    if isinstance(context, str) and context in NOVEL_CONTEXTS:
+        result['context'] = context
     return result
+
+
+def _anchor_context(attrs):
+    if 'href' not in attrs:
+        return 'anchor_no_href'
+    href = (attrs['href'] or '').strip().lower()
+    if not href:
+        return 'anchor_empty_href'
+    if href.startswith('#'):
+        return 'anchor_fragment'
+    if href.startswith(('https://', 'http://', '//')):
+        return 'anchor_web'
+    return 'anchor_other_scheme' if re.match(r'^[a-z][a-z0-9+.-]*:', href) else 'anchor_relative'
 
 
 def table_span(name, value):
@@ -80,7 +101,7 @@ def table_span(name, value):
     return str(number)
 
 
-def safe_style(value):
+def safe_style(value, tag=None, scope=None):
     result = []
     for declaration in (value or '').split(';'):
         key, sep, item = declaration.strip().partition(':')
@@ -88,7 +109,7 @@ def safe_style(value):
         if sep and item in STYLES.get(key, ()):
             result.append(f'{key}: {item}')
         elif key in {'display', 'visibility', 'opacity'} and item in {'none', 'hidden', '0'}:
-            raise incomplete('hidden_content')
+            raise incomplete('hidden_content', tag, f'{scope}_{key}')
     return '; '.join(result)
 
 
@@ -175,17 +196,19 @@ class NovelHTML(HTMLParser):
             if self.body_count != 1 or self.body_depth is not None:
                 raise incomplete('duplicate_chapter_body')
             self.body_depth = len(self.stack)
-            safe_style(attrs.get('style'))
+            safe_style(attrs.get('style'), tag, 'body')
             if 'hidden' in attrs:
-                raise incomplete('hidden_content')
+                raise incomplete('hidden_content', tag, 'body_hidden_attribute')
         elif self.body_depth is not None:
             if re.fullmatch(r'epub-[0-9]+', element_id):
                 raise incomplete('reader_scope_mismatch')
-            if tag not in TEXT_TAGS | {'img'}:
-                raise incomplete('unsupported_tag', tag)
+            # Tapas announcements sometimes wrap ordinary visible text in a bare anchor.
+            output_tag = 'span' if tag == 'a' and not attrs else tag
+            if output_tag not in TEXT_TAGS | {'img'}:
+                raise incomplete('unsupported_tag', tag, _anchor_context(attrs) if tag == 'a' else None)
             if 'hidden' in attrs:
-                raise incomplete('hidden_content')
-            style = safe_style(attrs.get('style'))
+                raise incomplete('hidden_content', tag, 'child_hidden_attribute')
+            style = safe_style(attrs.get('style'), tag, 'child')
             attr = f' style="{xml_text(style)}"' if style else ''
             for key in sorted(TABLE_SPANS.get(tag, ())):
                 if key in attrs:
@@ -220,7 +243,7 @@ class NovelHTML(HTMLParser):
                 alt = attrs.get('alt', '')
                 self.parts.append(f'<img src="{name}" alt="{xml_text(alt)}"{attr} />')
             else:
-                self.parts.append(f'<{tag}{attr}' + (' />' if tag in VOID_TAGS else '>'))
+                self.parts.append(f'<{output_tag}{attr}' + (' />' if tag in VOID_TAGS else '>'))
         if tag not in {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link',
                        'meta', 'param', 'source', 'track', 'wbr'}:
             self.stack.append((tag, scoped))
@@ -241,7 +264,7 @@ class NovelHTML(HTMLParser):
                 self.body_depth = None
                 self.closed = True
             else:
-                self.parts.append(f'</{tag}>')
+                self.parts.append('</span>' if tag == 'a' else f'</{tag}>')
         for index in range(len(self.stack) - 1, -1, -1):
             if self.stack[index][0] == tag:
                 del self.stack[index:]

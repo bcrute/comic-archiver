@@ -300,13 +300,18 @@ class PurchaseHistoryTests(unittest.TestCase):
                          [None, self.cursor, self.cursor])
 
     def test_unreadable_rows_with_verified_next_still_find_older_purchases(self):
-        missing = self.page([], [], cursor=self.cursor)
+        missing = dict(self.page([], [], cursor=self.cursor), empty_verified=False)
         self.adapter.purchase_history_page.side_effect = [
             missing, missing, self.page([self.older], ['b'], boundary=True, index=1)]
         for expected in ('partial', 'pending', 'partial'):
             with self.store() as inventory:
                 result = purchase_history.reconcile(self.adapter, inventory, 'round', lambda: None, pages=1)
                 self.assertEqual(result['status'], expected)
+                if result['pages'] == 0:
+                    diagnostic = purchase_history.support_diagnostic(inventory)
+                    self.assertEqual([diagnostic[key] for key in ('record_count', 'link_count', 'next_page_offered',
+                                                                  'boundary_verified', 'empty_verified')],
+                                     [0, 0, True, False, False])
         with self.store() as inventory:
             self.assertFalse(purchase_history.pending(inventory))
             self.assertEqual(result['code'], 'history_rows_unverified')

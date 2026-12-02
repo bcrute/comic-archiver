@@ -344,7 +344,7 @@ def _unsaved(library):
 NOVEL_FAILURE_LINE = re.compile(
     r'(?:[0-9-]{10} [0-9:]{8} )?Episode (?P<id>[0-9]{1,20}) of series (?P<series_id>[0-9]{1,20}): '
     r'not saved, novel_manifest_incomplete(?: reason=(?P<reason>[a-z_]{1,48}))?'
-    r'(?: tag=(?P<tag>[a-z_]{1,48}))? \(UnsupportedContent(?P<location>[^\r\n]{0,512})\)\.')
+    r'(?: tag=(?P<tag>[a-z0-9_]{1,48}))?(?: context=(?P<context>[a-z_]{1,48}))? \(UnsupportedContent(?P<location>[^\r\n]{0,512})\)\.')
 NOVEL_LOCATION = re.compile(r'(?: at | < )(novels\.py:[0-9]{1,6})(?= < |$)')
 
 
@@ -352,7 +352,7 @@ def _novel_failures(library, logs, folders):
     if not (library / '.archive-state/inventory.sqlite3').is_file():
         return []
     from .inventory import Inventory
-    from .novels import NOVEL_REASONS, DIAGNOSTIC_TAGS
+    from .novels import NOVEL_REASONS, DIAGNOSTIC_TAGS, NOVEL_CONTEXTS
     with Inventory(library, read_only=True) as inventory:
         rows = inventory.novel_failures(NOVEL_FAILURES + 1)
     shown = rows[:NOVEL_FAILURES]
@@ -364,7 +364,7 @@ def _novel_failures(library, logs, folders):
                 if match:
                     row = missing.pop((match['series_id'], match['id']), None)
                     if row is not None:
-                        row.update(reason=match['reason'], tag=match['tag'])
+                        row.update(reason=match['reason'], tag=match['tag'], context=match['context'])
                         location = NOVEL_LOCATION.search(match['location'])
                         if location:
                             row['location'] = location[1]
@@ -377,9 +377,10 @@ def _novel_failures(library, logs, folders):
     for row in shown:
         reason = row['reason'] if row['reason'] in NOVEL_REASONS else 'unrecorded'
         tag = f" tag={row['tag']}" if row['tag'] in DIAGNOSTIC_TAGS else ''
+        context = f" context={row['context']}" if row['context'] in NOVEL_CONTEXTS else ''
         parser = f" parser={row['location']}" if row.get('location') else ''
         lines.append(f"series {_plain(row['series_id'], NUMBER)} episode {_plain(row['id'], NUMBER)}: "
-                     f"reason={reason}{tag}{parser}")
+                     f"reason={reason}{tag}{context}{parser}")
     if len(rows) > NOVEL_FAILURES:
         lines.append(f'(only {NOVEL_FAILURES} failures are listed)')
     return lines

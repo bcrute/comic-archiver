@@ -195,6 +195,55 @@ class NovelTests(unittest.TestCase):
             inventory.mark('81', 'archived')
             self.assertNotIn('81', [row['id'] for row in inventory.novel_failures(10)])
 
+    def test_bare_announcement_anchor_preserves_text_but_links_and_hidden_elements_stay_held(self):
+        from comic_archive.novels import novel_diagnostics
+        def parse(body):
+            parser = NovelHTML('81')
+            parser.feed('<div id="episode-81"><div id="epub-81" class="ep-epub-content">' + body + '</div></div>')
+            return parser.text()
+        self.assertEqual(parse('<p>Before <a><span>visible &amp; complete</span></a> after</p>'),
+                         '<p>Before <span><span>visible &amp; complete</span></span> after</p>')
+        for markup, reason, tag, context in (
+                ('<a href="https://private.example/secret">', 'unsupported_tag', 'a', 'anchor_web'),
+                ('<a name="private">', 'unsupported_tag', 'a', 'anchor_no_href'),
+                ('<a href="">', 'unsupported_tag', 'a', 'anchor_empty_href'),
+                ('<a href="#private">', 'unsupported_tag', 'a', 'anchor_fragment'),
+                ('<a href="private">', 'unsupported_tag', 'a', 'anchor_relative'),
+                ('<a href="mailto:private">', 'unsupported_tag', 'a', 'anchor_other_scheme'),
+                ('<span style="display:none">', 'hidden_content', 'span', 'child_display'),
+                ('<div hidden>', 'hidden_content', 'div', 'child_hidden_attribute')):
+            with self.subTest(context=context), self.assertRaises(UnsupportedContent) as caught:
+                parse(markup)
+            self.assertEqual(novel_diagnostics(caught.exception), dict(reason=reason, tag=tag, context=context))
+        with self.assertRaises(UnsupportedContent):
+            parse('<a><span>truncated</a>')
+        with self.assertRaises(UnsupportedContent) as caught:
+            parser = NovelHTML('81')
+            parser.feed('<div id="episode-81"><div id="epub-81" class="ep-epub-content" style="opacity:0">')
+        self.assertEqual(novel_diagnostics(caught.exception)['context'], 'body_opacity')
+
+    def test_legacy_anchor_failure_gets_one_retry_and_new_diagnostics_survive_log_rotation(self):
+        from comic_archive.support_log import site_records
+        self.seed()
+        with Inventory(self.root) as inv:
+            inv.mark('81', 'unsupported', 'novel_manifest_incomplete',
+                     novel_failure={'reason': 'unsupported_tag', 'tag': 'a'})
+            inv.mark('82', 'unsupported', 'novel_manifest_incomplete',
+                     novel_failure={'reason': 'hidden_content'})
+            with inv.db:
+                inv.db.execute('DROP TABLE novel_failure_context')
+                inv.db.execute("DELETE FROM settings WHERE key='tapas_bare_anchor_recheck'")
+        with Inventory(self.root, read_only=True) as inv:
+            self.assertIsNone(inv.novel_failures(2)[0]['context'])
+        with Inventory(self.root) as inv:
+            self.assertEqual([item['id'] for item in inv.pending()], ['81'])
+            inv.mark('81', 'unsupported', 'novel_manifest_incomplete', novel_failure={
+                'reason': 'unsupported_tag', 'tag': 'a', 'context': 'anchor_fragment'})
+        with Inventory(self.root) as inv:
+            self.assertEqual(list(inv.pending()), [])
+        records = site_records('Tapas', Path(self.work.name) / 'session', self.root)
+        self.assertIn('episode 81: reason=unsupported_tag tag=a context=anchor_fragment', records)
+
     def seed(self, legacy=False):
         with Inventory(self.root) as inventory:
             inventory.observe('42', 'Novel', [
