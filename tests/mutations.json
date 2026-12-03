@@ -1088,10 +1088,10 @@
   "test": "test_tapas_session_keeps_only_its_own_cookies_and_sends_none_to_a_cdn"
  },
  {
-  "id": "cookies-sent-regardless-of-domain",
+  "id": "account-cookie-exact-domain-rejected",
   "source": "comic_archive/transport.py",
-  "old": "for domain, pair in self.cookies if cookie_matches(domain, host))",
-  "new": "for domain, pair in self.cookies)",
+  "old": "return host == domain or host.endswith('.' + domain)",
+  "new": "return host.endswith('.' + domain)",
   "test_file": "test_sites.py",
   "test": "test_tapas_session_keeps_only_its_own_cookies_and_sends_none_to_a_cdn"
  },
@@ -1115,7 +1115,7 @@
   "id": "sign-in-site-not-recorded",
   "source": "comic_archive/session.py",
   "old": "_private_write(directory / \"site.tmp\", site.key)",
-  "new": "_private_write(directory / \"site.tmp\", sites.DEFAULT.key)",
+  "new": "_private_write(directory / \"site.tmp\", \"\")",
   "test_file": "test_sites.py",
   "test": "test_tapas_session_keeps_only_its_own_cookies_and_sends_none_to_a_cdn"
  },
