@@ -1507,7 +1507,7 @@ class Settings:
         self.site.setEnabled(v['site_enabled'])
         # Backblaze B2.
         b2 = storage_model.b2(s, s.steps_open)
-        self.site_row.setVisible(bool(sites) and b2['sharing_visible'] and not b2['shared'] and not b2['sharing_mixed'])
+        self.site_row.setVisible(len(sites) > 1 and b2['sharing_visible'] and not b2['shared'] and not b2['sharing_mixed'])
         self.b2_state_pill.setText(b2['pill'])
         tone(self.b2_state_pill, 'tone', b2['tone'])
         tone(self.b2_state, 'tone', b2['tone'])

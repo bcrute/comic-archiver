@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from comic_archive.adapters import tapas_http, tappytoon, webtoon
+from comic_archive.adapters import tapas_http
 from comic_archive.adapters.tapas import BrowserReadTransport
 from comic_archive.errors import MetadataError, RunLimit
 from comic_archive.transport import Transport, metadata_bytes
@@ -34,15 +34,6 @@ class ProviderMetadataLimitTests(unittest.TestCase):
             tapas_http.TapasHTTPAdapter(transport=transport).enumerate_episodes(42)
         self.assertEqual(transport.get.call_args.kwargs['max_bytes'], tapas_http.MAX_JSON_BYTES)
 
-    def test_tappytoon_counts_bytes_across_pages(self):
-        transport = Mock(last_response={'link': f'<{tappytoon.API}/comics?page=2>; rel="next"'})
-        transport.get.return_value = b'[{"id": 1}]'
-        reader = tappytoon.TappytoonAdapter(transport=transport)
-        reader._key = 'FIXTURE'
-        size = len(transport.get.return_value)
-        with patch.object(tappytoon, 'MAX_LIST_BYTES', size + 1), self.assertRaisesRegex(MetadataError, 'supported size'):
-            reader.listed('/comics', {})
-        self.assertEqual([call.kwargs['max_bytes'] for call in transport.get.call_args_list], [size + 1, 1])
 
     @patch('comic_archive.adapters.tapas.Transport')
     def test_browser_metadata_uses_the_smaller_caller_limit(self, assets):
@@ -53,16 +44,3 @@ class ProviderMetadataLimitTests(unittest.TestCase):
             transport.get('https://tapas.io/series/42', max_bytes=12)
         _, arguments = page.evaluate.call_args.args
         self.assertEqual(arguments['limit'], 12)
-
-    def test_webtoon_checks_total_rows_before_adding_viewers(self):
-        transport = Mock()
-        transport.get.side_effect = [
-            json.dumps({'result': {'episodeList': [{'episodeNo': n, 'episodeTitle': 'Episode', 'viewerLink': '/'}],
-                                   'nextCursor': cursor}}).encode()
-            for n, cursor in ((1, 100), (2, 0))
-        ]
-        reader = webtoon.WebtoonAdapter(transport=transport)
-        with patch.object(webtoon, 'MAX_LIST_ROWS', 1), self.assertRaisesRegex(MetadataError, 'longer than'):
-            reader.episode_list('42')
-        self.assertEqual(reader.viewers, {})
-        self.assertEqual(transport.get.call_count, 2)

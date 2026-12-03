@@ -76,7 +76,7 @@ def _source_series(meta):
 
 def _site(rows, portable):
     """The site a library saves from, named by its recorded access and saved exports; Tapas when nothing names one."""
-    found = {site.key for site in sites.SITES for row in rows if row['access_state'] in (site.free, site.unlocked, site.readable, site.limited)}
+    found = {site.key for site in sites.ARCHIVE_SITES for row in rows if row['access_state'] in (site.free, site.unlocked, site.readable, site.limited)}
     found |= {entry['metadata'].get('source') for entry in portable.values()
               if isinstance(entry['metadata'], dict) and entry['metadata'].get('source') in sites.KEYS}
     return found.pop() if len(found) == 1 else 'mixed' if found else sites.DEFAULT.key

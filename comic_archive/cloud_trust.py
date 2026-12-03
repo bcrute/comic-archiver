@@ -70,7 +70,7 @@ def _opened():
     roots = [app_runtime.saved_root(), *app_runtime.opened_libraries()]
     found = set()
     for root in dict.fromkeys(root for root in roots if root is not None):
-        for site in sites.SITES:
+        for site in sites.ARCHIVE_SITES:
             try:
                 value = settings(sites.folder(root, site) / 'Library')
             except (ArchiveError, OSError):

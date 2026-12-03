@@ -155,7 +155,7 @@ def sign_out_elsewhere(site, here):
 def forget(root):
     """Forget the sign-ins and cloud keys kept in one library folder. False when a downloader would not stop."""
     stopped = True
-    for place in dict.fromkeys(place for site in sites.SITES for place in places(root, site)):
+    for place in dict.fromkeys(place for site in sites.ARCHIVE_SITES for place in places(root, site)):
         try:
             place = safe_root(place)
             session = private_path(place, 'session')

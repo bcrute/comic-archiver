@@ -62,6 +62,8 @@ def saved_signin(workspace, site, agent, client=None):
     Only the site's own answer about who is signed in counts. No network, the network policy, a refusal or an
     unexpected answer leave it unknown: Go checks again.
     """
+    if sites.find(site.key) is None:
+        return None
     try:
         state = load_session(workspace.session)
         transport = Transport(state['cookies'], client=client, site=site, agent=agent,
@@ -69,15 +71,8 @@ def saved_signin(workspace, site, agent, client=None):
     except (ArchiveError, OSError):
         return None
     try:
-        if site == sites.DEFAULT:
-            from .adapters.tapas_http import TapasHTTPAdapter
-            reader = TapasHTTPAdapter(transport=transport)
-        elif site.key == 'webtoon':
-            from .adapters.webtoon import WebtoonAdapter
-            reader = WebtoonAdapter(transport=transport)
-        else:
-            from .adapters.tappytoon import TappytoonAdapter
-            reader = TappytoonAdapter(transport=transport)
+        from .adapters.tapas_http import TapasHTTPAdapter
+        reader = TapasHTTPAdapter(transport=transport)
         identity = reader.account_identity()
         if (workspace.library / '.archive-state' / 'inventory.sqlite3').is_file():
             from .inventory import Inventory

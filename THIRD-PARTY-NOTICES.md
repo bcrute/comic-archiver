@@ -31,13 +31,6 @@ Source: https://www.python.org/downloads/
 - zstandard (BSD-3-Clause), which bundles the Zstandard library (BSD-3-Clause).
 - typing_extensions (PSF-2.0).
 
-### Webtoon signing protocol
-
-The mobile gateway signing implementation follows the MIT-licensed
-[webtoon-api client](https://github.com/s0ko1ex/webtoon-api), copyright 2023
-Alexandr Sokolov. Its copyright and full permission notice are retained in
-`comic_archive/webtoon_gateway.py`. No additional runtime package is required.
-
 ## Desktop app (Linux, Windows and macOS)
 
 ### Python on the desktop

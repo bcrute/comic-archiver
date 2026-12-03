@@ -66,7 +66,7 @@ def library_root(chosen):
     except (OSError, RuntimeError):
         return Path(chosen)
     candidate = folder.parent if folder.name == 'Library' else folder
-    if candidate.name in {site.name for site in sites.SITES} and (
+    if candidate.name in {site.name for site in sites.ARCHIVE_SITES} and (
             site_layout.known(candidate.parent) or site_layout.legacy(candidate.parent)):
         return candidate.parent
     if folder.name == 'Library' and is_library(folder.parent):
@@ -80,7 +80,7 @@ def is_library(folder):
     """True for a folder Comic Archiver has saved into before, from any site; a folder merely called Library does not count."""
     try:
         return site_layout.known(folder) or site_layout.legacy(folder) or any(
-            (Path(folder) / site.name / 'Library' / '.archive-state').is_dir() for site in sites.SITES)
+            (Path(folder) / site.name / 'Library' / '.archive-state').is_dir() for site in sites.ARCHIVE_SITES)
     except (OSError, ValueError):
         return False
 
@@ -284,7 +284,7 @@ class Library:
     def __init__(self, project_root, theme=None, site=None, noted=True):
         self.project_root = project_root
         self.theme = theme or Theme()
-        self.site = site or sites.DEFAULT
+        self.site = site if site is not None and site.available else sites.DEFAULT
         # A library made only to be checked and thrown away is not noted: uninstalling would look for it for ever.
         self.noted = noted
         self.runtimes = {}
@@ -333,6 +333,8 @@ class Library:
 
         Returns None, or the reason in words when its folder cannot be opened; the chosen site then stays as it was.
         """
+        if sites.find(site.key) is None:
+            return f"Saving from {site.name} is unavailable."
         runtime = self.runtimes.get(site.key)
         if runtime is None:
             try:
@@ -373,7 +375,7 @@ class Runtime:
 
     def __init__(self, project_root, theme=None, site=None, noted=True):
         self.project_root = project_root
-        self.site = site or sites.DEFAULT
+        self.site = site if site is not None and site.available else sites.DEFAULT
         self.noted = noted
         self.registry = self.session = self.state = self.signin = None
         self.root = self.folder = None

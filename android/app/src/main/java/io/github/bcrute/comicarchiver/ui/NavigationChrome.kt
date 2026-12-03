@@ -56,7 +56,7 @@ internal fun SourcePicker(state: AppState, onSelect: (String) -> Unit, exporting
     val working = exporting || state.signIn is SignInState.Page || state.signIn is SignInState.Settling ||
         state.settingsBusy || state.cloudBusy || state.cloud?.authStatus == "running"
     val enabled = !working && !state.siteBusy && !state.libraryBusy && !state.signOutPending
-    if (state.sites.isNotEmpty()) Box {
+    if (state.sites.size > 1) Box {
             val current = state.sites.firstOrNull { it.key == state.site }
             TextButton(onClick = { expanded = true }, enabled = enabled,
                 modifier = Modifier.testTag("source-picker").semantics {

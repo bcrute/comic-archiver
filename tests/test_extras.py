@@ -287,53 +287,8 @@ class TapasCommentTests(unittest.TestCase):
 
 
 class SiteCaptureTests(unittest.TestCase):
-    def test_webtoon_capture_remembers_the_note_likes_and_music_for_one_episode(self):
-        from comic_archive.adapters.webtoon import WebtoonAdapter
-        adapter = WebtoonAdapter.__new__(WebtoonAdapter)
-        with self.assertLogs('comic_archive.download', 'INFO') as logs:
-            adapter._remember_extras('7', {'creatorNote': 'Thanks!', 'likeItCount': 12, 'bgmInfo': [
-                {'bgmUrl': '/bgm/one.mp3', 'bgmTitle': 'One', 'secret': 'PRIVATE'}, 'odd', {'title': 'no address'}]})
-        seen = adapter.episode_extras('7')
-        self.assertEqual(seen['note'], 'Thanks!')
-        self.assertEqual(seen['stats'], {'likes': 12})
-        self.assertEqual(seen['music'], [{'url': 'https://webtoon-phinf.pstatic.net/bgm/one.mp3', 'title': 'One'}])
-        self.assertFalse(seen['comments'])
-        self.assertIn('music_fields=bgmTitle,bgmUrl,secret', '\n'.join(logs.output))
-        self.assertNotIn('PRIVATE', '\n'.join(logs.output))
-        self.assertIsNone(adapter.episode_extras('7'))
-        for n in range(20):
-            adapter._remember_extras(str(n), {})
-        self.assertIsNone(adapter.episode_extras('0'))
-        self.assertIsNotNone(adapter.episode_extras('19'))
 
-    def test_webtoon_music_is_read_only_from_its_own_hosts(self):
-        from comic_archive.adapters.webtoon import WebtoonAdapter
-        adapter = WebtoonAdapter.__new__(WebtoonAdapter)
-        adapter.transport = Mock()
-        adapter.transport.get.return_value = MP3
-        self.assertEqual(adapter.retrieve_extra('https://webtoon-phinf.pstatic.net/bgm/one.mp3', 5), MP3)
-        adapter.transport.get.assert_called_once_with('https://webtoon-phinf.pstatic.net/bgm/one.mp3', max_bytes=5)
-        for bad in ('https://example.com/one.mp3', 'http://webtoon-phinf.pstatic.net/one.mp3'):
-            with self.subTest(bad=bad), self.assertRaises(ArchiveError):
-                adapter.retrieve_extra(bad, 5)
 
-    def test_a_webtoon_cover_or_track_over_its_own_size_cap_is_that_files_failure_and_does_not_stop_the_job_as_limited(self):
-        from comic_archive.adapters.webtoon import WebtoonAdapter
-        from comic_archive.errors import ResponseLimit
-        adapter = WebtoonAdapter.__new__(WebtoonAdapter)
-        adapter.transport = Mock()
-        adapter.transport.get.side_effect = ResponseLimit('over the size asked for')
-        series = Series('s', 'S', cover_url='https://webtoon-phinf.pstatic.net/cover.jpg')
-        reads = {'cover': lambda budget: adapter.retrieve_cover(series, max_bytes=budget),
-                 'music': lambda budget: adapter.retrieve_extra('https://webtoon-phinf.pstatic.net/bgm/one.mp3', budget)}
-        for name, read in reads.items():
-            with self.subTest(name):
-                with self.assertRaisesRegex(ArchiveError, 'supported size') as caught:
-                    read(None if name == 'cover' else extras.MUSIC_BYTES)
-                self.assertNotIsInstance(caught.exception, RunLimit)
-                # Less than the cap was left of the job's budget: the budget is what ran out.
-                with self.assertRaises(RunLimit):
-                    read(5)
 
     def test_tapas_music_is_read_only_from_tapas(self):
         from comic_archive.adapters.tapas_http import TapasHTTPAdapter

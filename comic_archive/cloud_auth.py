@@ -57,8 +57,8 @@ def retire(root, folder, config):
     if store is None:
         _retire(config, [root])
         return
-    from .sites import SITES, folder as site_folder
-    libraries = [root, *(site_folder(store.parent, site) / 'Library' for site in SITES)]
+    from .sites import ARCHIVE_SITES, folder as site_folder
+    libraries = [root, *(site_folder(store.parent, site) / 'Library' for site in ARCHIVE_SITES)]
     with LibraryLock(store):
         _retire(config, [library for library in dict.fromkeys(libraries)
                          if library == root or (library / shared.LINK).is_file() and shared.folder(library) == store])

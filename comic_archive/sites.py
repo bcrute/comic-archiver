@@ -1,7 +1,4 @@
-"""The sites Comic Archiver saves from, and everything about each one that the code outside its reader needs.
-
-Tapas, Webtoon and Tappytoon all work today. A site that is named but not yet working is shown as coming later.
-"""
+"""Download sources and the source identities used by existing archives."""
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -73,32 +70,28 @@ class Site:
 
     def account_host(self, host):
         """Whether this host answers for the account (the site's pages or its API), not for one page image."""
-        return host == self.host or host in API_HOSTS.get(self.key, ())
+        return host == self.host
 
-
-# Hosts besides a site's home that serve its lists and episode details. A read that fails
-# there says the site is unreachable, not that one image is.
-API_HOSTS = {'webtoon': frozenset({'m.webtoons.com'}), 'tappytoon': frozenset({'api-global.tappytoon.com'})}
 
 SITES = (
     Site('tapas', 'Tapas', True, 'https://tapas.io', ('tapas.io',), ('tapas.io',), ('tapas.io',), '/account/signin',
          ('subscribed', 'updated', 'recent', 'free_episodes', 'wait_until_free'), ('m.tapas.io',), ('#gdpr-cookie-message',),
          extras=('notes', 'music', 'stats', 'comments')),
-    Site('webtoon', 'Webtoon', True, 'https://www.webtoons.com', ('webtoons.com', 'www.webtoons.com', 'm.webtoons.com'),
-         ('www.webtoons.com', 'm.webtoons.com'), ('webtoons.com', 'pstatic.net'), '/member/login', ('subscribed', 'unlocked'), (),
-         extras=('notes', 'music', 'stats')),
-    Site('tappytoon', 'Tappytoon', True, 'https://www.tappytoon.com', ('tappytoon.com', 'www.tappytoon.com'),
-         ('www.tappytoon.com', 'api-global.tappytoon.com', 'content-repository-cdn.tappytoon.com'), ('tappytoon.com',),
-         '/en/login', ('unlocked', 'subscribed', 'recent'), ()),
+)
+# Older archives and import receipts still use these source names and access marks.
+# They have no network destinations or account lists.
+ARCHIVE_SITES = SITES + tuple(
+    Site(key, name, False, '', (), (), (), '', (), ())
+    for key, name in (('webtoon', 'Webtoon'), ('tappytoon', 'Tappytoon'))
 )
 # The site the app opens on until another is chosen.
 DEFAULT = SITES[0]
-KEYS = frozenset(site.key for site in SITES)
-FREE = frozenset(site.free for site in SITES)
-UNLOCKED = frozenset(site.unlocked for site in SITES)
+KEYS = frozenset(site.key for site in ARCHIVE_SITES)
+FREE = frozenset(site.free for site in ARCHIVE_SITES)
+UNLOCKED = frozenset(site.unlocked for site in ARCHIVE_SITES)
 # Every access mark that lets an episode be saved, whichever site it came from.
-READABLE = frozenset(site.readable for site in SITES)
-LIMITED = frozenset(site.limited for site in SITES)
+READABLE = frozenset(site.readable for site in ARCHIVE_SITES)
+LIMITED = frozenset(site.limited for site in ARCHIVE_SITES)
 ACCESS = FREE | UNLOCKED | READABLE | LIMITED
 # Every account list Go can read, whichever site it belongs to.
 LISTS = frozenset(name for site in SITES for name in site.lists) | {'public_catalog'}
@@ -116,7 +109,7 @@ def find(key):
 
 def named(key):
     """The site with this key, chosen or not, or None."""
-    return next((site for site in SITES if site.key == key), None)
+    return next((site for site in ARCHIVE_SITES if site.key == key), None)
 
 
 def folder(root, site):
@@ -137,7 +130,7 @@ def of_session(directory):
         return DEFAULT
     except (OSError, UnicodeError):
         key = None
-    site = named(key)
+    site = find(key)
     if site is None:
         from .models import ArchiveError
         raise ArchiveError('The saved sign-in names a site this app does not know. Sign in again.')

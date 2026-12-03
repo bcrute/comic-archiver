@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 from . import sites
 from .models import ArchiveError
 from .transport import Transport, asset_url
-from .webtoon_gateway import gateway_route
 
 # The Android WebView signs in on the mobile origin. Its real user agent is
 # redirected there even for who-am-i; a bare HTTPX agent receives HTTP 403.
@@ -119,8 +118,7 @@ class AndroidTransport(Transport):
         no canonical-host header is copied to another host, no arbitrary redirect
         is followed, and CDN/other-origin requests retain their existing boundaries.
         """
-        if gateway_route(url, self.site) is None:
-            asset_url(url, self.site)
+        asset_url(url, self.site)
         parsed = urlsplit(url)
         if self.site == ANDROID_TAPAS and parsed.netloc == 'tapas.io' and not re.fullmatch(
                 r'/sitemap(?:-(?:comic|novel)(?:-[0-9]+)?)?\.xml', parsed.path):

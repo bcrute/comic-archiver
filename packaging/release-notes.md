@@ -41,13 +41,13 @@ later starts are quick.
 1. On the dashboard, each site has its own card. Choose **Sign in** on your site's card, and sign in on the site's
    own page in the window with your email and password.
    Google and Facebook sign-in buttons may not work in that window. If that is how you normally sign in, first add
-   a password to your account on the comic site itself (Tapas, Tappytoon or Webtoon, not Google or Facebook): sign in to the
+   a password to your account on Tapas itself: sign in to the
    comic site in your usual web browser the way you always do, open your account settings, and set a password
    there. Then sign in to Comic Archiver with your account's email and that password.
 2. Press **Start** on that card. Signed in to more than one site? **Start all** starts every one.
 
 **Where your files go.** Into the folder `Comic Archiver` in your user folder (on Windows
-`C:\Users\<your name>\Comic Archiver`): Tapas in `Tapas\Library`, Tappytoon in `Tappytoon\Library`, Webtoon in `Webtoon\Library`, one folder per series.
+`C:\Users\<your name>\Comic Archiver`): under `Tapas\Library`, one folder per series.
 Comics are saved as CBZ files and novels as EPUB files, which open in comic and e-book reader apps.
 
 **Updating.** Run the new setup file over the old version; don't uninstall first. If Comic Archiver is open, setup

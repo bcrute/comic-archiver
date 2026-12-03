@@ -155,7 +155,7 @@ def _inputs(snapshot, check):
         result[path.relative_to(snapshot).as_posix()] = _hash(path, check, maximum)
 
     found = False
-    for site in sites.SITES:
+    for site in sites.ARCHIVE_SITES:
         root = sites.folder(snapshot, site) / 'Library'
         _safe(root)
         if not root.exists():
@@ -608,7 +608,7 @@ def prepare_snapshot(snapshot, destination, *, check=None):
         reports = []
         with tempfile.TemporaryDirectory(prefix='.library-import-', dir=destination.parent) as name:
             scratch = Path(name)
-            for site in sites.SITES:
+            for site in sites.ARCHIVE_SITES:
                 source = sites.folder(snapshot, site) / 'Library'
                 if source.exists():
                     temporary = scratch / site.key
@@ -654,7 +654,7 @@ def prepared_snapshot(destination, *, check=None, ticket=None, source_key=None):
                 or not isinstance(value['files'], dict)
                 or value['files'] != _output_files(destination, check, location_marker=marker.exists())
                 or metadata_hash({k: value[k] for k in ('source_digest', 'files', 'sites')}) != value['digest']
-                or not isinstance(value['sites'], list) or not value['sites'] or len(value['sites']) > len(sites.SITES)):
+                or not isinstance(value['sites'], list) or not value['sites'] or len(value['sites']) > len(sites.ARCHIVE_SITES)):
             raise LibraryImportError('incomplete')
         reports = []
         for report in value['sites']:

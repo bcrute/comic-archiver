@@ -35,7 +35,7 @@ internal class WorkingLibraries(private val app: App, private val scope: Corouti
     private val documents: WorkingLibraryDocuments = app.createWorkingLibraryDocuments(),
     private val preparation: WorkingLibraryPreparation = app.createWorkingLibraryPreparation()) {
     private val locations get() = app.libraryLocations
-    private val capture by lazy { WorkingLibraryCapture(documents, app.signInSites.mapValues { it.value.workspaceFolder }) }
+    private val capture by lazy { WorkingLibraryCapture(documents, app.archiveFolders) }
     private val _state = MutableStateFlow(WorkingLibrariesState(enabled = true))
     val state: StateFlow<WorkingLibrariesState> = _state
     private var running: Job? = null

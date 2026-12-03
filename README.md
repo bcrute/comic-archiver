@@ -4,7 +4,7 @@
 > purchases are not refunded. If you've paid for comics or novels on Tapas, this app saves them to your own
 > computer before they're gone.
 
-Comic Archiver saves the comics and novels you can read on Tapas, Tappytoon and Webtoon to your own computer, so you have
+Comic Archiver saves the comics and novels you can read on Tapas to your own computer, so you have
 your own copy of what you've bought and unlocked.
 
 You sign in to the site inside the app, press **Start**, and it works through your library. You can stop it whenever
@@ -57,25 +57,13 @@ notes are in [the macOS development instructions](docs/development.md#build-the-
 
 ## Using it
 
-1. On the dashboard, each site has its own card. Click **Sign in** on your site's card, and sign in with your email
-   and password.
-2. Press **Start** on that card. If you use more than one site, sign in to each: they all download at once, and
-   **Start all** starts every one.
+1. On the Tapas card, click **Sign in** and enter your Tapas email and password.
+2. Press **Start** to save the episodes you selected.
 
 If you normally sign in with Google or Facebook, those buttons may not work inside the app. Set a password on your
 account first (sign in the usual way in your web browser and look in the site's account
 settings), then sign in to the app with your email and that password. Copying and pasting from a password manager
 works; browser extensions don't run inside the app.
-
-On Tappytoon it saves free chapters and the ones you've bought or are renting. A rented chapter is labeled with
-the date the rental ends.
-
-On Webtoon it checks your subscriptions and your account's Unlocked list. It saves
-website-readable episodes and account-list candidates when the authenticated reader
-returns complete content, including app-only episodes. Pricing, ownership and expiry
-flags guide discovery; they do not override a successful reader response. Actual
-provider refusals are respected. Separate whole-series purchases and exhaustive
-account completeness have not yet been qualified.
 
 Downloads and storage cards show Free, Bought / unlocked, Limited and Unknown type
 episodes, with separate saved and pending counts. These are recorded classifications;
@@ -119,8 +107,6 @@ selection), scroll to **Also save**, choose the extras you want, and press
 | Provider | Creator's notes | Background music | Episode counts | Readers' comments |
 |---|---|---|---|---|
 | Tapas | Yes | Yes | Views, likes and comment count | Newest first, up to 300 per episode |
-| Webtoon | Yes | Yes | Likes | Not supported |
-| Tappytoon | Not supported | Not supported | Not supported | Not supported |
 
 Only extras the provider supplies for an episode your account can still access
 can be saved. A comment count is separate from the comments themselves. Counts
@@ -195,8 +181,6 @@ applications menu, choose **Uninstall**, then delete the folder you unpacked it 
 | | |
 |---|---|
 | Tapas | Works |
-| Tappytoon | Works |
-| Webtoon | Works |
 | Windows 10 and 11 | Works |
 | Linux | Works |
 | macOS (Intel) | First version; tested on macOS 15, not notarized |
@@ -210,7 +194,7 @@ tools, and if you already read in one of them, keep using it. Comic Archiver is 
 - It saves **novels as well as comics**. Novels come out as EPUB files that open in any e-book reader. If you've
   bought novels on Tapas, check that the tool you choose saves them; not all do.
 - It's one program you install and press Start. No extension repositories to add, no phone, no Docker.
-- It saves what your account has bought or unlocked on Tapas, Tappytoon and Webtoon, and picks up where it left
+- It saves what your account has bought or unlocked on Tapas, and picks up where it left
   off.
 
 Tapas discovery includes the account Library’s Wait Until Free list as well as Free Episodes

@@ -1,7 +1,6 @@
 """HTTPS retrieval with shared request spacing; never log URLs or secrets."""
 import re
 from contextvars import ContextVar
-import hashlib
 import time
 import logging
 import threading
@@ -15,7 +14,6 @@ from .errors import AssetReadUnavailable, MetadataError, NetworkUnavailable, Res
 from .downloads import validate_request_interval
 from .provider_http import provider_client
 from .transfer_metrics import TransferMetrics, network_failure_code
-from .webtoon_gateway import AGENT as WEBTOON_AGENT, gateway_route, session_cookie
 # How much of a refused request's answer is kept with its error.
 single_asset_attempt = ContextVar('single_asset_attempt', default=False)
 REFUSAL_BYTES = 4096
@@ -123,6 +121,8 @@ def _expired(max_age, expires):
 class Transport:
     def __init__(self, cookies=(), interval=1.0, client=None, metrics=None, profile='normal', network_guard=None,
                  agent=None, site=sites.DEFAULT, cookie_source=None, cookie_sink=None):
+        if not site.available:
+            raise ArchiveError(f"Saving from {site.name} is no longer supported.")
         validate_request_interval(interval, profile)
         self.site = site
         if client is None:
@@ -209,9 +209,7 @@ class Transport:
         the answer sets, as a browser would, for the requests that follow; 'image' keeps to the image pace."""
         if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
             raise RunLimit("The download byte budget is exhausted.")
-        mobile_route = gateway_route(url, self.site)
-        if mobile_route is None:
-            asset_url(url, self.site)
+        asset_url(url, self.site)
         host = urlsplit(url).hostname
         headers = {"Referer": self.site.referer, "Accept-Encoding": "gzip, identity"}
         if type(reader_json) is not bool:
@@ -224,8 +222,6 @@ class Transport:
             headers['Accept'] = 'application/json'
         if self.agent:
             headers["User-Agent"] = self.agent
-        if mobile_route is not None:
-            headers['User-Agent'] = WEBTOON_AGENT
         if authorization is not None:
             # The key goes only where the site's own cookies may go, never to a CDN.
             if (host not in self.site.cookie_hosts or not isinstance(authorization, str) or not authorization.isascii()
@@ -239,16 +235,7 @@ class Transport:
             # header after admission on every attempt, using exactly one cookie authority.
             headers.pop("Cookie", None)
             cookie = ''
-            if mobile_route is not None:
-                # Mobile API credentials are explicitly delegated from this
-                # site's authoritative website store. Other cookies, CDNs,
-                # other gateway services and the public clock receive none.
-                if mobile_route != 'clock':
-                    cookie = self._webtoon_session_cookie()
-                    if not cookie:
-                        from .errors import AuthenticationError
-                        raise AuthenticationError('Sign in to Webtoon again.')
-            elif self.cookie_source is not None:
+            if self.cookie_source is not None:
                 # Asked after policy/cancellation admission on every attempt, so a cookie
                 # that changed or disappeared between attempts (or on a redirect hop, which
                 # is a new request) is never reused. Jar cookies never take this path.
@@ -268,25 +255,6 @@ class Transport:
             except AssetReadUnavailable as error:
                 error.attempts = [*failed_attempts, error.asset_attempt]
                 raise
-
-    def _webtoon_session_cookie(self, *, check_budget=True):
-        if self.site.key != 'webtoon':
-            return ''
-        if check_budget:
-            self._check_budget()
-        header = (self.cookie_source(self.site.home + '/') if self.cookie_source is not None
-                  else self.cookie_header(self.site.host))
-        return session_cookie(header)
-
-    def has_webtoon_session(self):
-        """Capability only; the adapter must still verify the account and episode rights."""
-        return bool(self._webtoon_session_cookie())
-
-    def webtoon_session_marker(self):
-        """Private in-memory binding, also usable from the transport's cancellation check."""
-        cookie = self._webtoon_session_cookie(check_budget=False)
-        canonical = '; '.join(sorted(cookie.split('; ')))
-        return hashlib.sha256(canonical.encode('ascii')).digest() if cookie else None
 
     def cookie_header(self, host):
         if host not in self.site.cookie_hosts:
@@ -384,7 +352,7 @@ class Transport:
 
     def _request(self, url, headers, max_bytes, attempt, take_cookies=False):
         # Only CDN assets enter these metrics, never same-origin account JSON.
-        measured = not self.site.account_host(urlsplit(url).hostname) and gateway_route(url, self.site) is None
+        measured = not self.site.account_host(urlsplit(url).hostname)
         started = time.monotonic()
         status = None
         failure = None

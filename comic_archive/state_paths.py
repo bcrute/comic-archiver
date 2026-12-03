@@ -65,7 +65,7 @@ def leads_elsewhere(root):
     found = [root / '.comic-shared', root / '.comic-shared/cloud']
     # Retain checks on the original Tapas directories until their move completes.
     found += [root / name for name in INSIDE] + [root / sites.DEFAULT.name]
-    for site in sites.SITES:
+    for site in sites.ARCHIVE_SITES:
         place = sites.folder(root, site)
         found += ([] if place == root else [place]) + [place / name for name in INSIDE]
     return next((folder for folder in found if osdep.junction(folder)), None)

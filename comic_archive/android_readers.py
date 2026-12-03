@@ -22,18 +22,12 @@ def reader(site_key, cookie_source, cookie_sink=None, *, client=None, interval=1
     elif not callable(cookie_source) or (cookie_sink is not None and not callable(cookie_sink)):
         raise ArchiveError('The site reader needs its live cookie source and sink.')
     # Tapas's native store keeps its mobile origin. Callable fixtures retain the
-    # existing canonical-site transport; the two other sites keep their profiles.
-    profile = ANDROID_TAPAS if native and site == sites.DEFAULT else site
+    # existing canonical-site transport.
+    profile = ANDROID_TAPAS if native else site
     transport = (AndroidTransport(cookie_source, site=profile, client=client, interval=interval, network_guard=network_guard)
                  if native else Transport(cookies=(), site=site, client=client, interval=interval,
                      network_guard=network_guard, cookie_source=cookie_source, cookie_sink=cookie_sink))
-    if site == sites.DEFAULT:
-        return AndroidTapasAdapter(transport=transport)
-    if site.key == 'webtoon':
-        from .adapters.webtoon import WebtoonAdapter
-        return WebtoonAdapter(transport=transport)
-    from .adapters.tappytoon import TappytoonAdapter
-    return TappytoonAdapter(transport=transport)
+    return AndroidTapasAdapter(transport=transport)
 
 
 def signed_in_probe(site_key, cookie_source, cookie_sink=None, *, client=None, network_guard=None,

@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import java.io.File
 import org.json.JSONObject
 import io.github.bcrute.comicarchiver.words.say
 
@@ -58,8 +59,12 @@ open class App : Application() {
     internal val workingLibraries by lazy { io.github.bcrute.comicarchiver.runtime.WorkingLibraries(this, processScope) }
     internal open fun createWorkingLibraryDocuments(): io.github.bcrute.comicarchiver.runtime.WorkingLibraryDocuments =
         io.github.bcrute.comicarchiver.runtime.ResolverWorkingLibraryDocuments(this)
+    private val retiredArchiveFolders = mapOf("webtoon" to "Webtoon", "tappytoon" to "Tappytoon")
+    internal val archiveFolders: Map<String, String> get() =
+        retiredArchiveFolders + signInSites.mapValues { it.value.workspaceFolder }
+
     internal open fun createWorkingLibraryPreparation(): io.github.bcrute.comicarchiver.runtime.WorkingLibraryPreparation =
-        io.github.bcrute.comicarchiver.runtime.WorkingLibraryPreparation(signInSites.keys)
+        io.github.bcrute.comicarchiver.runtime.WorkingLibraryPreparation(archiveFolders.keys)
     private val initialLibraryId by lazy { runCatching { libraryLocations.activeId() }.getOrDefault(WorkingLibraryLocations.DEFAULT) }
     @Volatile private var selectedLibraryId: String? = null
     val currentLibraryId: String get() = selectedLibraryId ?: initialLibraryId
@@ -189,15 +194,28 @@ open class App : Application() {
         ComicsFolder(this, id, processScope,
             current = { currentLibraryId == id && controller.state.value.let { it.libraryId == id && it.workspaceReady && !it.libraryBusy } },
             sources = {
-                signInSites.keys.map { key ->
-                    check(workspaceFor(key, id).available)
-                    exportsFor(key, id)
+                val base = libraryLocations.root(id)
+                archiveFolders.mapNotNull { (key, folder) ->
+                    if (key in signInSites) {
+                        check(workspaceFor(key, id).available)
+                        exportsFor(key, id)
+                    } else {
+                        val root = File(base, folder)
+                        val library = File(root, "Library")
+                        if (!library.isDirectory || library.canonicalFile != library) null
+                        else exportRuntime(SiteWorkspace(key, folder, base, root, id))
+                    }
                 }
             })
     }
 
     fun exportsFor(key: String, libraryId: String = currentLibraryId): SafExportRuntime {
-        val target = workspaceFor(key, libraryId)
+        return exportRuntime(workspaceFor(key, libraryId))
+    }
+
+    private fun exportRuntime(target: SiteWorkspace): SafExportRuntime {
+        val key = target.key
+        val libraryId = target.libraryId
         return exportRuntimes.getOrPut(target.identity + if (target.available) "" else "/unavailable") {
             SafExportRuntime(this, bridge, target.root, processScope, siteKey = key, libraryId = libraryId,
                 canStart = { val state = controller.state.value

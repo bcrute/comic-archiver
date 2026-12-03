@@ -31,8 +31,6 @@ from .qt_engine import CookieRecords, common_agent, secure_qt_environment
 from .browser_egress import BrowserEgress
 from .public_destination import browser_request_allowed, public_https_url
 from .tapas_auth import identity
-from .adapters.tappytoon import account as tappytoon_account
-from .adapters.webtoon import USER_INFO, account as webtoon_account
 from .window_signin import storage_state
 from .messages import say
 
@@ -99,27 +97,8 @@ SIGNIN_READ = """(() => {
   } catch (error) {}
   return JSON.stringify({origin: window.location.origin, answer, storage});
 })()"""
-# Tappytoon's pages carry who is signed in within their page data, as the downloader reads it. The page asks
-# for its library page and passes on only the account's number, in the shape that data has.
-TAPPYTOON_ASK = SIGNIN_ASK.replace(
-    """fetch('/who-am-i', {method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: {Accept: 'application/json'}})
-    .then(response => response.ok ? response.text() : null)
-    .then(text => { box.answer = text; box.busy = false; }""",
-    """fetch('/en/me/library/unlocked/comics', {method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: {Accept: 'text/html'}})
-    .then(response => response.ok ? response.text() : null)
-    .then(text => {
-      const found = text && /<script id="__NEXT_DATA__"[^>]*>([\\s\\S]*?)<\\/script>/.exec(text);
-      let user = null;
-      try { user = found ? JSON.parse(found[1]).props.initialState.oauth2.user : null; } catch (error) {}
-      box.answer = JSON.stringify({oauth2: {user: {id: user ? user.id : null}}});
-      box.busy = false;
-    }""")
-# Webtoon's pages ask who is signed in as Tapas's do, at an address of their own.
-WEBTOON_ASK = SIGNIN_ASK.replace("fetch('/who-am-i'", f"fetch('{USER_INFO}'")
-# How each site's own page tells who is signed in: the question its ask puts, and how its answer names the account.
-# A site without one is never taken as signed in, so its sign-in cannot finish.
-IDENTITIES = {'tapas': identity, 'tappytoon': tappytoon_account, 'webtoon': webtoon_account}
-ASKS = {'tapas': SIGNIN_ASK, 'tappytoon': TAPPYTOON_ASK, 'webtoon': WEBTOON_ASK}
+IDENTITIES = {'tapas': identity}
+ASKS = {'tapas': SIGNIN_ASK}
 SIGNIN_FORGET = "(() => { try { window.localStorage.clear(); window.sessionStorage.clear(); } catch (error) {} })()"
 STARTING = say('desktop.starting_comic_archiver_the_first_start')
 FINISHING = say('desktop.finishing_up_everything_saved_so_far')

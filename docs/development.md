@@ -298,9 +298,8 @@ to guess from: Time left is unknown and Space says no downloads are queued, with
 the free-space figure kept and no disk-full warning. Guesses are labeled as
 estimates.
 
-The selected library location is a shared root. Tapas, Webtoon and Tappytoon
-each use a sibling provider directory containing their Library and private
-state. The original Tapas layout is moved by same-filesystem directory renames
+The selected library location is a shared root. Tapas uses its own directory.
+Older libraries can also contain archived files under Webtoon and Tappytoon. The original Tapas layout is moved by same-filesystem directory renames
 when opened while idle. A journal blocks new writers and worker launches during
 an interrupted move and allows the next start to resume. Shared settings and
 other providers stay at the root; conflicting destinations are never merged.

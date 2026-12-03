@@ -18,7 +18,7 @@ from comic_archive.models import ArchiveError
 from comic_archive.network import NetworkPolicyHold
 from comic_archive.errors import LibraryBusy
 from comic_archive.session import forget_session, load_session, store_session
-from comic_archive.window_signin import WindowSignIn, storage_state
+from comic_archive.window_signin import WindowSignIn, saved_signin, storage_state
 
 RUNNING = {'status': 'running'}
 CANCELLED = {'status': 'cancelled', 'code': 'signin_incomplete'}
@@ -520,19 +520,10 @@ class SavedSignInCheckTests(unittest.TestCase):
             meanwhile(lambda signin: signin.sign_out(), {'status': 'idle'})
         self.assertFalse((self.workspace.session / 'state.json').exists())
 
-    def test_webtoon_and_tappytoon_are_asked_their_own_way(self):
-        from comic_archive.adapters.tappytoon import KEY_PAGE
-        from test_tappytoon import page_data
-        from test_webtoon import USER_INFO, who
-        webtoon, tappytoon = sites.named('webtoon'), sites.named('tappytoon')
-        self.save(webtoon, '.webtoons.com')
-        for answer, expected in ((who('PRIVATE_NAME'), 'verified'), (who(), 'expired')):
-            with self.subTest(site='webtoon', expected=expected):
-                self.assertEqual(self.check(answer, signin=WindowSignIn(self.workspace, site=webtoon)), {'status': expected})
-        self.save(tappytoon, '.tappytoon.com')
-        self.assertEqual(self.check(page_data(account=321), signin=WindowSignIn(self.workspace, site=tappytoon)),
-                         {'status': 'verified'})
-        self.assertEqual([url for url, _, _ in self.asked], [USER_INFO, USER_INFO, KEY_PAGE])
+    def test_retired_sources_never_probe_a_saved_account(self):
+        for key in ('webtoon', 'tappytoon'):
+            self.assertIsNone(saved_signin(self.workspace, sites.named(key), None))
+        self.assertEqual(self.asked, [])
 
 
 class StoreSessionTests(unittest.TestCase):

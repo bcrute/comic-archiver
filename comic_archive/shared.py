@@ -43,11 +43,11 @@ def beside(library):
     That is the folder that holds the library, for the first site's library from before sites had folders
     of their own, or the one above it when the library is in a site's folder. Nowhere else is the app's.
     """
-    from .sites import SITES
+    from .sites import ARCHIVE_SITES
     from .state_paths import private_path
     library = safe_root(library)
     places = [library.parent]
-    if library.parent.name in {site.name for site in SITES}:
+    if library.parent.name in {site.name for site in ARCHIVE_SITES}:
         places.append(library.parent.parent)
     return tuple(private_path(place, 'shared') for place in places)
 
@@ -106,9 +106,9 @@ def _global_mode(store):
 
 
 def _siblings(library, store):
-    from .sites import SITES
+    from .sites import ARCHIVE_SITES
     base = store.parent
-    candidates = {safe_root(library), base / 'Library'} | {base / site.name / 'Library' for site in SITES}
+    candidates = {safe_root(library), base / 'Library'} | {base / site.name / 'Library' for site in ARCHIVE_SITES}
     return sorted((p for p in candidates if p.is_dir() and (value := _linked(p))
                    and Path(value['folder']) == store), key=str)
 

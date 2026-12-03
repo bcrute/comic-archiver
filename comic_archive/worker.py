@@ -247,13 +247,7 @@ def reader(site):
     """The class that reads one site's pages for the downloader."""
     if site.key == sites.DEFAULT.key:
         return TapasAdapter
-    if site.key == 'webtoon':
-        from .adapters.webtoon import WebtoonAdapter
-        return WebtoonAdapter
-    if site.key == 'tappytoon':
-        from .adapters.tappytoon import TappytoonAdapter
-        return TappytoonAdapter
-    raise ArchiveError(f'Saving from {site.name} is not available yet.')
+    raise ArchiveError(f'Saving from {site.name} is unavailable.')
 
 
 def run_worker(session, preferred="firefox", headless=False, interval=1.0, adapter_factory=None,
