@@ -135,6 +135,8 @@ class MonitoringTests(unittest.TestCase):
             self.assertEqual(result['series_without_scan_checkpoint_count'],1)
             self.assertEqual(result['series_without_episode_observations_count'],1)
             self.assertNotIn('PRIVATE',json.dumps(result))
+            progress.write_text(json.dumps({'run_id':run,'status':'running','phase':'account_list','category':'public_catalog'}))
+            self.assertEqual(library_status(root)['progress']['category'],'public_catalog')
             # A retired list no longer appears in download progress.
             progress.write_text(json.dumps({'run_id':run,'status':'running','phase':'account_list','category':'unlocked'}))
             self.assertNotIn('category',library_status(root)['progress'])

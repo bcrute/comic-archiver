@@ -76,7 +76,7 @@ class AndroidGoTests(unittest.TestCase):
         self.assertFalse((self.root / download_control.STATE_FILE).exists())
         self.assertEqual(factory.opens, [])
         (self.workspace.session / 'site').write_text('webtoon')
-        with self.assertRaises(ArchiveError):
+        with self.assertRaisesRegex(ArchiveError, 'saved sign-in'):
             android_download.start(self.workspace, browser_factory=factory)
         self.assertFalse(factory.opens)
 

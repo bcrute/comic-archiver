@@ -259,6 +259,12 @@ class SiteCardsBridgeTests(OpenedLibrary):
         self.assertTrue(answer['ok'], answer)
         self.assertEqual([card['site'] for card in answer['result']['cards']], ['tapas'])
 
+        self.assertEqual(self.call('site_cards', base_root=str(self.root / 'elsewhere'))['result']['cards'], [])
+        # Stale native sign-in state for a retired site must never change the Tapas card.
+        with patch('comic_archive.android_cards.Cards.card', return_value={'site': 'tapas'}) as card:
+            self.call('site_cards', base_root=str(self.root), shown='webtoon', signed_in=False)
+        self.assertIsNone(card.call_args.kwargs['signed_in'])
+
         for bad in ({'shown': 3}, {'signed_in': 'yes'}):
             self.assertFalse(self.call('site_cards', base_root=str(self.root), **bad)['ok'])
 
