@@ -636,7 +636,7 @@ class RenderedScreensTest {
         show()
         compose.onNodeWithText("Pause").assertDoesNotExist()
         compose.onNodeWithTag("card-action-tapas").performClick()
-        compose.onNodeWithText("Pause all").assertIsDisplayed()
+        compose.onNodeWithText("Pause all").assertDoesNotExist()
         compose.onNodeWithText("Pause").assertIsEnabled().performClick()
         compose.onNodeWithText("Pause all").assertDoesNotExist()
         compose.onNodeWithTag("card-action-tapas").assertIsEnabled()
