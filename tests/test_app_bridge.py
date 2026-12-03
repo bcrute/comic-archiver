@@ -347,12 +347,9 @@ class BridgeLifecycleTests(unittest.TestCase):
             with self.subTest(key=key), patch("comic_archive.android_readers.signed_in_probe",
                                              return_value=verified) as probe:
                 value = self.call("signin_restore", {"session_root": str(session)})
-            self.assertTrue(value["ok"], value)
-            self.assertEqual(value["result"], verified)
-            probe.assert_called_once()
-            self.assertEqual(probe.call_args.args, (key, source, None))
-            self.assertIsNotNone(probe.call_args.kwargs['network_guard'])
-            self.assertEqual(android_session.signed_in_site(session), site)
+            self.assertFalse(value["ok"], value)
+            probe.assert_not_called()
+            self.assertEqual((session / 'site').read_text(), key)
             self.assertFalse(worker_host.status(session)["running"])
             self.assertFalse((session / "worker/download.sqlite3").exists())
 
@@ -555,28 +552,6 @@ class BridgeLifecycleTests(unittest.TestCase):
         self.addCleanup(finish)
         self.assertTrue(waiting.wait(30))
         return release, change, answers, asking
-
-    def test_a_setting_change_waiting_for_its_download_leaves_another_site_and_a_sign_in_answering(self):
-        import threading
-        from unittest.mock import patch
-        other = self.root / "Webtoon"
-        release, change, answers, asking = self._change_that_waits_for_its_download()
-        seams = threading.Thread(target=app_bridge.set_cookie_seams,
-                                 args=(lambda url: "", lambda url, values: True, "webtoon"), daemon=True)
-        seams.start()
-        seams.join(20)
-        self.assertFalse(seams.is_alive())
-        with patch("comic_archive.account_ui.reopen", return_value=False):
-            opened = asking("open", "open_site", {"root": str(other), "base_root": str(self.root), "site_key": "webtoon"})
-            opened.join(20)
-        self.assertTrue(answers.get("open", {}).get("ok"), answers)
-        for name, op in (("settings", "settings"), ("pause", "pause")):
-            asking(name, op, {"root": str(other)}).join(20)
-            self.assertTrue(answers.get(name, {}).get("ok"), answers)
-        self.assertTrue(change.is_alive())
-        release.set()
-        change.join(60)
-        self.assertEqual(answers["change"]["result"]["speed"], "slow")
 
     def test_a_pause_pressed_during_a_setting_change_waits_for_it_and_is_then_applied(self):
         release, change, answers, asking = self._change_that_waits_for_its_download()

@@ -1228,8 +1228,8 @@ def _episode_inventory(args):
             roots = [root for root, kept in _open.items() if kept == {"base": base, "site_key": site}]
             if not roots and _workspace['base'] == base:
                 from comic_archive import sites
-                provider = sites.find(site)
-                if provider is not None and provider.available:
+                provider = sites.named(site)
+                if provider is not None:
                     roots = [sites.folder(base, provider)]
         if not roots:
             raise ArchiveError("The episode list could not be read. Retry when the library is available.")

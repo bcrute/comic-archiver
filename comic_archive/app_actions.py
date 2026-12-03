@@ -213,7 +213,7 @@ class Actions:
     def episode_inventory(self, series_id=None, offset=0, provider=None, *, saved_only=False):
         """One local index page, without blocking acquisition controls."""
         from .discovery import observed_id
-        site = sites.find(provider) if provider is not None else None
+        site = sites.named(provider) if provider is not None else None
         if (provider is not None and site is None
                 or series_id is not None and not observed_id(series_id)
                 or type(offset) is not int or not 0 <= offset <= 1_000_000):

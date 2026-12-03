@@ -429,10 +429,9 @@ class EpisodeLibraryTests(PagesCase):
         self.shell.held = []
         page.refresh_view()
         self.pages.open_download_library('tapas')
-        self.pages.open_download_library('webtoon')
         self.shell.release()
         current = page.tree.currentItem()
-        self.assertEqual(page.row_key(current), ('webtoon', None, None))
+        self.assertEqual(page.row_key(current), ('tapas', None, None))
         self.assertTrue(current.isExpanded())
         self.assertGreater(current.childCount(), 0)
 
@@ -828,10 +827,10 @@ class DashboardTests(PagesCase):
         from PySide6 import QtTest
 
         self.shell.open = list(self.sites)
-        actions = self.sites['webtoon']
+        actions = self.sites['tapas']
         actions.reading['status']['episode_count'] = 60
         self.open()
-        button = self.dashboard.cards['webtoon'].selection
+        button = self.dashboard.cards['tapas'].selection
         menu = button.menu()
         choices = ('Choose comics in Library', 'Download settings…')
         self.assertEqual(tuple(item.text() for item in menu.actions() if not item.isSeparator()),
@@ -858,12 +857,12 @@ class DashboardTests(PagesCase):
                     QtCore.QTimer.singleShot(0, self.window, close_settings)
                 QtTest.QTest.keyClick(menu, QtCore.Qt.Key.Key_Return)
                 if shortcut == choices[1]:
-                    self.assertEqual(dialogs, ['What to download from Webtoon'])
+                    self.assertEqual(dialogs, ['What to download from Tapas'])
                     self.assertEqual(self.pages.route, 'dashboard')
                 else:
                     self.assertEqual(self.pages.route, 'library')
                     tree = self.pages.library.tree
-                    self.assertEqual(tree.currentItem().text(0), 'Webtoon')
+                    self.assertEqual(tree.currentItem().text(0), 'Tapas')
                     self.assertTrue(tree.currentItem().isExpanded())
                 for provider in self.sites.values():
                     self.assertEqual(provider.named('download_types'), [])
@@ -1055,15 +1054,15 @@ class DashboardTests(PagesCase):
         self.pages.go_to('library')
         self.assertEqual((self.listed(), self.can_choose_comics()), ('1 saved · 2 listed', True))
 
-    def test_tappytoon_settings_round_trip_every_checkbox_combination(self):
+    def test_tapas_settings_round_trip_every_checkbox_combination(self):
         labels = {'bought': 'Paid / unlocked', 'free': 'Free', 'limited': 'Limited unlocks',
                   'unclassified': 'Unknown type'}
         previous = dict.fromkeys(labels, True)
-        self.shell.open = ['tapas', 'tappytoon', 'webtoon']
-        actions = self.sites['tappytoon']
+        self.shell.open = ['tapas']
+        actions = self.sites['tapas']
         actions.account(status='running', phase='archive', download_extras={})
         self.open()
-        menu = self.dashboard.cards['tappytoon'].selection.menu()
+        menu = self.dashboard.cards['tapas'].selection.menu()
         settings = next(action for action in menu.actions() if action.text() == 'Download settings…')
 
         for values in product((True, False), repeat=4):
@@ -1076,7 +1075,7 @@ class DashboardTests(PagesCase):
                     dialog = APP.activeModalWidget()
                     try:
                         checks = {check.text(): check for check in dialog.findChildren(QtWidgets.QCheckBox)}
-                        self.assertEqual(set(checks), set(labels.values()))
+                        self.assertTrue(set(labels.values()) <= set(checks))
                         for key, label in labels.items():
                             self.assertEqual(checks[label].isChecked(), previous[key])
                             if checks[label].isChecked() != desired[key]:
@@ -1101,21 +1100,21 @@ class DashboardTests(PagesCase):
                 if any(values):
                     previous = desired
                 self.assertEqual(actions.named('download_types')[-1][1], (previous,))
-        for key in ('tapas', 'webtoon'):
+        for key in ('tappytoon', 'webtoon'):
             self.assertFalse(self.sites[key].named('download_types'))
 
-    def test_tappytoon_download_menu_saves_only_the_free_checkbox_change(self):
-        self.shell.open = ['tapas', 'tappytoon', 'webtoon']
-        self.sites['tappytoon'].account(status='running', phase='archive', download_extras={})
+    def test_tapas_download_menu_saves_only_the_free_checkbox_change(self):
+        self.shell.open = ['tapas']
+        self.sites['tapas'].account(status='running', phase='archive', download_extras={})
         self.open()
-        card = self.dashboard.cards['tappytoon']
+        card = self.dashboard.cards['tapas']
         errors = []
 
         def choose():
             dialog = APP.activeModalWidget()
             try:
                 self.assertIsNotNone(dialog)
-                self.assertIn('Tappytoon', dialog.windowTitle())
+                self.assertIn('Tapas', dialog.windowTitle())
                 dialog.findChild(QtWidgets.QCheckBox, 'downloadType_free').click()
                 buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
                 buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Save).click()
@@ -1129,8 +1128,7 @@ class DashboardTests(PagesCase):
         settle()
         self.assertEqual(errors, [])
         choices = dict(bought=True, free=False, limited=True, unclassified=True)
-        self.assertEqual(self.sites['tappytoon'].named('download_types')[-1][1], (choices,))
-        self.assertFalse(self.sites['tapas'].named('download_types'))
+        self.assertEqual(self.sites['tapas'].named('download_types')[-1][1], (choices,))
         self.assertFalse(self.sites['webtoon'].named('download_types'))
         self.assertEqual(card.selection.text(), 'Download: 3 types')
 

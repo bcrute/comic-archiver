@@ -135,9 +135,9 @@ class MonitoringTests(unittest.TestCase):
             self.assertEqual(result['series_without_scan_checkpoint_count'],1)
             self.assertEqual(result['series_without_episode_observations_count'],1)
             self.assertNotIn('PRIVATE',json.dumps(result))
-            # Another site's list is shown by its own name.
+            # A retired list no longer appears in download progress.
             progress.write_text(json.dumps({'run_id':run,'status':'running','phase':'account_list','category':'unlocked'}))
-            self.assertEqual(library_status(root)['progress']['category'],'unlocked')
+            self.assertNotIn('category',library_status(root)['progress'])
 
     def test_bad_progress_and_worker_links_do_not_escape_the_workspace(self):
         with tempfile.TemporaryDirectory() as work:

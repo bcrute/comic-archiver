@@ -175,12 +175,7 @@ class TransportLimitTests(unittest.TestCase):
         import httpx
         from comic_archive import sites
         from comic_archive.errors import AssetReadUnavailable
-        cases = (('webtoon', 'https://m.webtoons.com/api/v1/webtoon/1/episodes', False),
-                 ('webtoon', 'https://www.webtoons.com/en/favorite', False),
-                 ('webtoon', 'https://webtoon-phinf.pstatic.net/a.jpg', True),
-                 ('tappytoon', 'https://api-global.tappytoon.com/comics/1/chapters', False),
-                 ('tappytoon', 'https://content-repository-cdn.tappytoon.com/a.jpg', True),
-                 ('tapas', 'https://tapas.io/series/1', False),
+        cases = (('tapas', 'https://tapas.io/series/1', False),
                  ('tapas', 'https://cdn.tapas.io/pc/page', True))
         for key, url, image in cases:
             with self.subTest(url=url):

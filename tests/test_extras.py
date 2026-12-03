@@ -80,7 +80,7 @@ class ExtrasTests(unittest.TestCase):
 
     def test_each_site_offers_only_what_it_shows(self):
         self.assertEqual(extras.offered('tapas'), ('notes', 'music', 'stats', 'comments'))
-        self.assertEqual(extras.offered('webtoon'), ('notes', 'music', 'stats'))
+        self.assertEqual(extras.offered('webtoon'), ())
         self.assertEqual(extras.offered('tappytoon'), ())
         self.assertEqual(extras.offered('elsewhere'), ())
         for kind in extras.KINDS:

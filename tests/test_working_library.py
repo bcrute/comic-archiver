@@ -240,12 +240,12 @@ class WorkingLibraryTests(unittest.TestCase):
             self.assertEqual(store.episode_path(series, episode), saved)
 
     def test_providers_with_same_numeric_episode_ids_keep_independent_libraries_and_bindings(self):
-        for site in sites.SITES:
+        for site in sites.ARCHIVE_SITES:
             self.publish(site=site)
         result = prepare_snapshot(self.source, self.output)
-        self.assertEqual([r.key for r in result.sites], [s.key for s in sites.SITES])
+        self.assertEqual([r.key for r in result.sites], [s.key for s in sites.ARCHIVE_SITES])
         self.assertEqual(sum(r.episodes for r in result.sites), 3)
-        for site in sites.SITES:
+        for site in sites.ARCHIVE_SITES:
             target = sites.folder(self.output, site) / 'Library'
             self.assertEqual(verify(target), [])
             with Inventory(target) as inventory:

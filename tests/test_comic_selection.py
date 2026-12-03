@@ -46,29 +46,14 @@ class ComicSelectionTests(unittest.TestCase):
         actions = Actions(lambda: runtime)
         with Inventory(self.root) as inventory:
             inventory.observe('42', 'Comic', [episode()], 'fixture')
-        self.assertEqual(set(actions.choose_comics(False)), {'tapas', 'webtoon', 'tappytoon'})
+        self.assertEqual(set(actions.choose_comics(False)), {'tapas'})
         self.assertEqual(actions.choose_comics(True, provider='tapas', series_id='42'), ['tapas'])
         self.assertTrue(actions.episode_inventory(provider='tapas')['items'][0]['selected'])
-        self.assertFalse(actions.episode_inventory(provider='webtoon')['comic_selection']['default'])
+        self.assertFalse(actions.episode_inventory(provider='webtoon')['initialized'])
         other = self.base / 'other'
         with self.assertRaises(ArchiveError):
             registry.choose_library_comics(LOCAL_OWNER, registry.workspace_id, other, True)
         self.assertFalse(other.exists())
-
-    def test_a_partial_global_failure_keeps_saved_choices_readable_for_review(self):
-        original = account_ui.change_comics
-        visited = []
-        def change(workspace, chosen, series_id=None, **options):
-            visited.append(workspace.root)
-            if len(visited) == 2:
-                raise ArchiveError('The next provider is busy.')
-            return original(workspace, chosen, series_id, **options)
-        with patch.object(account_ui, 'change_comics', side_effect=change), self.assertRaises(ArchiveError):
-            account_ui.change_library_comics(self.base, False, closing=threading.Event())
-        self.assertEqual(len(visited), 2)
-        with Inventory(visited[0] / 'Library', read_only=True) as inventory:
-            self.assertFalse(comics.read(inventory.db)['default'])
-        self.assertFalse((visited[1] / 'Library/.archive-state/inventory.sqlite3').exists())
 
     def test_individual_choices_and_future_discoveries_follow_the_saved_default(self):
         with Inventory(self.root) as inventory:
@@ -305,9 +290,9 @@ class ComicSelectionTests(unittest.TestCase):
             with Inventory(library, read_only=True) as inventory:
                 self.assertEqual(comics.read(inventory.db), {'default': False, 'exceptions': []})
             self.assertFalse(list((library.parent / '.comic-session/worker/requests').glob('*.json')))
-        account_ui.change_library_comics(self.base, True, 'webtoon', closing=threading.Event())
-        with Inventory(sites.folder(self.base, sites.find('webtoon')) / 'Library', read_only=True) as inventory:
-            self.assertTrue(comics.read(inventory.db)['default'])
+        with self.assertRaises(ArchiveError):
+            account_ui.change_library_comics(self.base, True, 'webtoon', closing=threading.Event())
+        self.assertFalse((self.base / 'Webtoon').exists())
         with Inventory(self.root, read_only=True) as inventory:
             self.assertFalse(comics.read(inventory.db)['default'])
 

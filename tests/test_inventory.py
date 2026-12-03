@@ -351,39 +351,6 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual([r['id'] for r in inventory.pending()], ['81'])
 
 
-    def test_tappytoon_correction_preserves_saved_partial_attempted_and_historically_owned_work(self):
-        with Inventory(self.root) as inventory:
-            rows = [episode(str(key), key - 80, 'tappytoon_readable') for key in range(81, 91)]
-            rows[5]['access_state'] = 'tappytoon_free'
-            rows[8]['access_state'] = 'webtoon_readable'
-            inventory.observe('42', 'Series', rows, 'sync')
-            inventory.mark('82', 'queued', attempted=True)
-            inventory.mark('83', 'archived')
-            inventory.mark('84', 'failed', 'job_failed', attempted=True)
-            inventory.mark('85', 'downloading', attempted=True)
-            inventory.db.execute("UPDATE episodes SET archive_path='Series/partial.cbz' WHERE id='87'")
-            inventory.db.execute("INSERT INTO observations VALUES ('88','2026-10-01T00:00:00+00:00','tappytoon_unlocked')")
-            inventory.mark('90', 'unavailable', 'access_denied', attempted=True)
-            partial = self.root / 'Series' / 'partial.cbz'
-            partial.parent.mkdir()
-            partial.write_bytes(b'existing partial work')
-            before = {row['id']: dict(row) for row in inventory.db.execute('SELECT * FROM episodes')}
-            inventory.enable_tappytoon_entitlement_discovery()
-            after = {row['id']: dict(row) for row in inventory.db.execute('SELECT * FROM episodes')}
-            self.assertEqual((after['81']['status'], after['81']['access_state'], after['81']['attempts']),
-                             ('unavailable', 'unavailable_or_unverified', 0))
-            self.assertIsNone(after['81']['error_code'])
-            self.assertEqual({key: value for key, value in after.items() if key != '81'},
-                             {key: value for key, value in before.items() if key != '81'})
-            self.assertEqual(partial.read_bytes(), b'existing partial work')
-            # A newly bought chapter is discoverable again; direct reader confirmations remain valid.
-            inventory.observe('42', 'Series', [episode('81', 1, 'tappytoon_unlocked'),
-                episode('91', 11, 'tappytoon_readable')], 'episode_check')
-        with Inventory(self.root) as inventory:
-            inventory.enable_tappytoon_entitlement_discovery()
-            self.assertEqual(inventory.db.execute("SELECT status FROM episodes WHERE id='81'").fetchone()[0], 'queued')
-            self.assertEqual(inventory.db.execute("SELECT status FROM episodes WHERE id='91'").fetchone()[0], 'queued')
-
     def test_header_fallback_upgrade_requeues_only_old_missing_metadata_once(self):
         with Inventory(self.root) as inventory:
             for key in ('42', '43', '44'):
@@ -528,56 +495,12 @@ class InventoryTests(unittest.TestCase):
                 waits.append(self.image_wait(inventory))
             self.assertEqual(waits, [30, 120, 300, 300])
 
-    def test_product_flag_recovery_is_once_and_only_resets_exhausted_accessible_webtoon_failures(self):
-        with Inventory(self.root) as inventory:
-            inventory.observe('42', 'S', [episode('81', access='webtoon_free'),
-                episode('82', access='webtoon_unlocked'), episode('83', access='tapas_free'),
-                episode('84', access='webtoon_free')], 'subscribed')
-            for key in ('81', '82', '83'):
-                for _ in range(MAX_FAILED_ATTEMPTS):
-                    inventory.mark(key, 'failed', 'job_failed', attempted=True)
-            inventory.mark('84', 'failed', 'job_failed', attempted=True)
-            before = {row['id']: dict(row) for row in inventory.db.execute('SELECT * FROM episodes')}
-            inventory.db.execute("DELETE FROM settings WHERE key='webtoon_product_flag_recheck'")
-            inventory.db.commit()
-        with Inventory(self.root, read_only=True) as inventory:
-            self.assertIn('81', [row['id'] for row in inventory.pending()])
-            self.assertIn('82', [row['id'] for row in inventory.pending()])
-            self.assertNotIn('83', [row['id'] for row in inventory.pending()])
-            self.assertEqual(dict(inventory.db.execute("SELECT * FROM episodes WHERE id='81'").fetchone()), before['81'])
-        with Inventory(self.root) as inventory:
-            after = {row['id']: dict(row) for row in inventory.db.execute('SELECT * FROM episodes')}
-            for key in ('81', '82'):
-                self.assertEqual(after.pop(key), before.pop(key) | {'status': 'queued', 'error_code': None, 'attempts': 0})
-            self.assertEqual(after, before)
-            for _ in range(MAX_FAILED_ATTEMPTS):
-                inventory.mark('81', 'failed', 'job_failed', attempted=True)
-        with Inventory(self.root) as inventory:
-            self.assertNotIn('81', [row['id'] for row in inventory.pending()])
-            self.assertEqual(inventory.db.execute("SELECT attempts FROM episodes WHERE id='81'").fetchone()[0], MAX_FAILED_ATTEMPTS)
-
-    def test_product_flag_recovery_rolls_back_if_the_checkpoint_cannot_be_saved(self):
-        with Inventory(self.root) as inventory:
-            inventory.observe('42', 'S', [episode('81', access='webtoon_free')], 'subscribed')
-            for _ in range(MAX_FAILED_ATTEMPTS):
-                inventory.mark('81', 'failed', 'job_failed', attempted=True)
-            inventory.db.execute("DELETE FROM settings WHERE key='webtoon_product_flag_recheck'")
-            inventory.db.execute("CREATE TRIGGER fail_product_upgrade BEFORE INSERT ON settings "
-                "WHEN NEW.key='webtoon_product_flag_recheck' BEGIN SELECT RAISE(ABORT,'interrupted'); END")
-            inventory.db.commit()
-        with self.assertRaises(sqlite3.IntegrityError):
-            Inventory(self.root)
-        with Inventory(self.root, read_only=True) as inventory:
-            self.assertEqual(tuple(inventory.db.execute("SELECT status,error_code,attempts FROM episodes WHERE id='81'").fetchone()),
-                             ('failed', 'job_failed', MAX_FAILED_ATTEMPTS))
-            self.assertIsNone(inventory.db.execute("SELECT 1 FROM settings WHERE key='webtoon_product_flag_recheck'").fetchone())
-
     def test_image_structure_upgrade_requeues_only_exhausted_accessible_failures_once(self):
         with Inventory(self.root) as inventory:
             inventory.observe('42', 'S', [episode(str(key), key - 80, access) for key, access in (
-                (81, 'webtoon_free'), (82, 'tapas_free'), (83, 'webtoon_free'),
-                (84, 'webtoon_free'), (85, 'webtoon_free'), (86, 'webtoon_free'),
-                (87, 'unavailable_or_unverified'), (88, 'tappytoon_free'), (89, 'tapas_unlocked'))], 'subscribed')
+                (81, 'tapas_free'), (82, 'tapas_free'), (83, 'tapas_free'),
+                (84, 'tapas_free'), (85, 'tapas_free'), (86, 'tapas_free'),
+                (87, 'unavailable_or_unverified'), (88, 'tapas_free'), (89, 'tapas_unlocked'))], 'subscribed')
             for key, status, code, attempts in (
                     ('81', 'failed', 'job_failed', MAX_FAILED_ATTEMPTS),
                     ('82', 'failed', 'job_failed', MAX_FAILED_ATTEMPTS),
@@ -637,7 +560,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_image_structure_upgrade_rolls_back_the_requeue_if_its_marker_cannot_be_saved(self):
         with Inventory(self.root) as inventory:
-            inventory.observe('42', 'S', [episode('81', access='webtoon_free')], 'subscribed')
+            inventory.observe('42', 'S', [episode('81', access='tapas_free')], 'subscribed')
             for _ in range(MAX_FAILED_ATTEMPTS):
                 inventory.mark('81', 'failed', 'job_failed', attempted=True)
             inventory.db.execute("DELETE FROM settings WHERE key='image_structure_recheck'")

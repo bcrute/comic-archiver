@@ -1181,7 +1181,7 @@ class JobTests(unittest.TestCase):
     def test_a_step_writes_down_which_site_the_record_belongs_to(self, output):
         from comic_archive import series_scope, sites
         sync(self.adapter, self.root, self.report)
-        for name in ('webtoon', 'tappytoon'):
+        for name in ('tapas',):
             self.adapter.site = sites.named(name)
             sync(self.adapter, self.root, self.report, scan_only=True, refresh_lists=False)
             with Inventory(self.root, read_only=True) as inventory:

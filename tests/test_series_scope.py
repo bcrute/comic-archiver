@@ -76,7 +76,7 @@ class SeriesScopeTests(unittest.TestCase):
             self.assertEqual(inventory.status()['lists_left_out'], [])
 
     def test_each_valid_type_combination_reads_the_expected_sources_after_reopening(self):
-        for site in (TAPAS, sites.named('webtoon'), sites.named('tappytoon')):
+        for site in sites.SITES:
             with Inventory(self.root) as inventory:
                 series_scope.remember_site(inventory.db, site)
             for flags in product((False, True), repeat=4):
@@ -172,7 +172,7 @@ class SeriesScopeTests(unittest.TestCase):
         self.assertEqual(self.skipped(site=TAPAS), {'free_episodes', 'wait_until_free'})
         with Inventory(self.root, read_only=True) as inventory:
             self.assertEqual(download_selection.read(inventory.db), ONLY_PAID)
-            self.assertEqual(series_scope.stand_in(inventory.db, sites.named('webtoon')), 'list')
+            self.assertIsNone(series_scope.stand_in(inventory.db, sites.named('webtoon')))
         self.assertIn('10', self.listed())
         with Inventory(self.root) as inventory:
             inventory.observe('10', 'Followed', [episode('101', TAPAS.unlocked), episode('102', TAPAS.free)], 'sync')
@@ -201,51 +201,6 @@ class SeriesScopeTests(unittest.TestCase):
             inventory.db.execute('UPDATE settings SET value=? WHERE key=?', ('broken', purchase_history.KEY))
             inventory.db.commit()
         self.assertEqual(self.skipped(site=TAPAS), {'free_episodes', 'wait_until_free'})
-
-    def test_with_only_paid_chosen_a_site_with_an_unlocked_list_is_read_from_that_list_alone(self):
-        with Inventory(self.root) as inventory:
-            inventory.observe('40', 'Unlocked', [], 'unlocked')
-            for origin in ('subscribed', 'unlocked'):
-                inventory.observe('41', 'Followed and unlocked', [], origin)
-        self.types(ONLY_PAID)
-        for name in ('webtoon', 'tappytoon'):
-            site = sites.named(name)
-            self.assertEqual(self.skipped(site=site), EVERY_LIST, name)
-            with Inventory(self.root, read_only=True) as inventory:
-                self.assertEqual([c for c in site.lists if series_scope.reads(inventory.db, c, site)], ['unlocked'], name)
-                self.assertEqual(series_scope.stand_in(inventory.db, site), 'list', name)
-                self.assertFalse(series_scope.purchases_only(inventory.db, site), name)
-        # A site with neither an Unlocked list nor a purchase history has nothing to stand in for its lists.
-        without_purchase_source = replace(sites.named('webtoon'), lists=('subscribed',))
-        for thorough in (False, True):
-            with self.subTest(thorough=thorough):
-                self.types(ONLY_PAID | {'thorough_ownership': thorough})
-                self.assertEqual(self.skipped(site=without_purchase_source), {'free_episodes', 'wait_until_free'})
-        # Until a step has run on it the record does not say which site it is; afterwards it answers for itself.
-        self.assertEqual(self.skipped(), {'free_episodes', 'wait_until_free'})
-        with Inventory(self.root) as inventory:
-            series_scope.remember_site(inventory.db, sites.named('webtoon'))
-        self.assertEqual(self.skipped(), EVERY_LIST)
-        # On the Unlocked list, bought from, saved from or named by a purchase history: these stay.
-        self.assertEqual(self.left_out(), {'10', '11', '20', '21', '25', '30', '31'})
-        with Inventory(self.root, read_only=True) as inventory:
-            status = inventory.status()
-        self.assertEqual(status['listed_series_count'], 5)
-        self.assertEqual(dashboard_model.series_left_out(status), 'Not shown while only Paid / unlocked is on: '
-                         '7 series from your lists that are not among your purchases.')
-        self.assertEqual(sorted(self.listed()), ['22', '23', '24', '40', '41'])
-        # A purchase history is nothing to a site that keeps none.
-        self.history('partial', code='history_continuation_unverified')
-        self.assertEqual(self.skipped(), EVERY_LIST)
-        # The site remembered last is the record's: on Tapas that unread history sends the round to the lists.
-        with Inventory(self.root) as inventory:
-            series_scope.remember_site(inventory.db, TAPAS)
-        self.assertEqual(self.skipped(), {'free_episodes', 'wait_until_free'})
-        with Inventory(self.root) as inventory:
-            series_scope.remember_site(inventory.db, sites.named('tappytoon'))
-        self.assertEqual(self.skipped(), EVERY_LIST)
-        self.types(ONLY_PAID | {'unclassified': True})
-        self.assertEqual(self.skipped(), {'free_episodes', 'wait_until_free'})
 
     def test_a_series_or_an_episode_the_reader_picked_is_never_left_out(self):
         self.types(WITHOUT_FREE)
@@ -305,23 +260,6 @@ class SeriesScopeTests(unittest.TestCase):
             for everything in (True, False):
                 self.assertEqual([gap['source_series_id'] for gap in inventory.scan_gaps(all_series=everything)], ['10'])
             self.assertEqual(inventory.status()['series_scan_gap_count'], 1)
-
-    def test_partial_series_checks_on_skipped_lists_do_not_expand_paid_only_scope(self):
-        site = sites.named('tappytoon')
-        with Inventory(self.root) as inventory:
-            series_scope.remember_site(inventory.db, site)
-            for key in ('51', '52', '53'):
-                inventory.observe(key, 'A series', [], 'recent')
-                inventory.observe(key, 'A series', [], 'partial_series_list')
-            inventory.observe('52', 'A series', [], 'unlocked')
-            inventory.observe('53', 'A series', [episode('531', site.unlocked)], 'partial_series_list')
-        self.types(ONLY_PAID)
-        self.assertIn('51', self.left_out())
-        self.assertNotIn('51', self.listed())
-        for key in ('52', '53'):
-            self.assertIn(key, self.listed())
-        self.types(ONLY_PAID | {'unclassified': True})
-        self.assertIn('51', self.listed())
 
     def test_origins_that_cannot_be_read_do_not_leave_a_series_out(self):
         self.types(WITHOUT_FREE)

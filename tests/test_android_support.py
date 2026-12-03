@@ -127,7 +127,7 @@ class SupportBridgeTests(OpenedLibrary):
         self.assertTrue(self.call('site_cards', base_root=str(self.root))['ok'])
         text = self.call('support_details', **asked)['result']['text']
         self.assertIn('== Tapas\nSign-in: not signed in (sign-in idle)\nDownload: not started\n', text)
-        self.assertIn('== Webtoon\nNot opened yet', text)
+        self.assertNotIn('== Webtoon', text)
         self.assertNotIn(str(self.root), text)
         for wrong in ({'version': 'a version\nwith a line'}, {'system': 'x' * 61}, {'system': '/data/user'}, {'more': 1}):
             self.assertFalse(self.call('support_details', **(asked | wrong))['ok'], wrong)

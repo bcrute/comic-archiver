@@ -156,9 +156,7 @@ def _execute(adapter, request, *, fast_session=None, upload_first=True, audit_pr
         validate_request_interval(interval)
         from .downloads import validate_download_workers
         validate_download_workers(options.get('download_workers', 1))
-        # The faster engine is Tapas's own; another site's reader saves at its normal pace.
-        other_site = isinstance(getattr(adapter, 'site', None), sites.Site) and adapter.site != sites.DEFAULT
-        if speed == 'fast' and not other_site:
+        if speed == 'fast':
             if fast_session is not None:
                 with fast_session.batch() as fast:
                     return archive_discovered(fast, library, _discovery_report(library), **fast_options(options))
@@ -166,7 +164,7 @@ def _execute(adapter, request, *, fast_session=None, upload_first=True, audit_pr
             with FastImportAdapter(session, getattr(adapter, 'preferred_browser', 'auto'),
                                    headless=getattr(adapter, 'headless', False)) as fast:
                 return archive_discovered(fast, library, _discovery_report(library), **fast_options(options))
-        with paced_adapter(adapter, speed, interval, other_site, options):
+        with paced_adapter(adapter, speed, interval, options):
             if operation == "sync":
                 return sync(adapter, library, _discovery_report(library), args.get("categories"), **options)
             return archive_discovered(adapter, library, _discovery_report(library), **options)
@@ -175,7 +173,7 @@ def _execute(adapter, request, *, fast_session=None, upload_first=True, audit_pr
 
 
 @contextmanager
-def paced_adapter(adapter, speed, interval, other_site, options):
+def paced_adapter(adapter, speed, interval, options):
     """Fixed named policies, including the ordinary Android HTTP/browser reader.
 
     Queue arguments have already passed normal caps. Only these internal
@@ -190,20 +188,15 @@ def paced_adapter(adapter, speed, interval, other_site, options):
     try:
         adapter.interval = interval
         if speed != 'normal':
-            policy = relative_policy(speed, other_site=other_site)
+            policy = relative_policy(speed)
             options['download_workers'] = policy['download_workers']
             adapter.download_profile = 'fast'
-            if other_site:
+            adapter.metadata_interval = policy['metadata_interval']
+            adapter.interval = policy['image_interval']
+            if isinstance(transport, Transport):
+                # The ordinary native reader shares one canonical client.
+                adapter.interval = policy['metadata_interval']
                 transport.image_interval = policy['image_interval']
-                if speed != 'fast':  # Fast retains the existing metadata pace.
-                    adapter.interval = policy['metadata_interval']
-            else:
-                adapter.metadata_interval = policy['metadata_interval']
-                adapter.interval = policy['image_interval']
-                if isinstance(transport, Transport):
-                    # The ordinary native reader shares one canonical client.
-                    adapter.interval = policy['metadata_interval']
-                    transport.image_interval = policy['image_interval']
         yield
     finally:
         for key, value in previous.items():

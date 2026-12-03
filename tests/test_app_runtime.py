@@ -98,9 +98,15 @@ class AppRuntimeTests(unittest.TestCase):
         before = self.legacy_libraries()
         library = self.sites()
         library.start()  # The only entry point used; never call the migration helper here.
-        self.assertEqual(set(library.runtimes), set(before))
+        self.assertEqual(set(library.runtimes), {'tapas'})
         for key, previous in before.items():
             runtime = library.runtime(key)
+            if key != 'tapas':
+                self.assertIsNone(runtime)
+                place = self.root / sites.named(key).name
+                self.assertEqual((place / 'Library/Series/episode.cbz').stat().st_ino, previous['inode'])
+                self.assertEqual((place / '.comic-session/state.json').read_bytes(), previous['state'])
+                continue
             expected = self.root / sites.named(key).name / 'Library'
             self.assertEqual(runtime.folder, expected)
             self.assertEqual(runtime.registry.workspace_id, previous['workspace_id'])
@@ -130,9 +136,15 @@ class AppRuntimeTests(unittest.TestCase):
         self.assertFalse(first.runtimes)
         self.assertTrue((self.root / '.comic-shared' / site_layout.PENDING).is_file())
         again = self.sites(); again.start()  # Restart alone must finish; no external prepare call.
-        self.assertEqual(set(again.runtimes), set(before))
+        self.assertEqual(set(again.runtimes), {'tapas'})
         for key, previous in before.items():
             runtime = again.runtime(key)
+            if key != 'tapas':
+                self.assertIsNone(runtime)
+                place = self.root / sites.named(key).name
+                self.assertEqual((place / 'Library/Series/episode.cbz').stat().st_ino, previous['inode'])
+                self.assertEqual((place / '.comic-session/state.json').read_bytes(), previous['state'])
+                continue
             self.assertEqual(runtime.registry.workspace_id, previous['workspace_id'])
             self.assertEqual((runtime.folder / 'Series/episode.cbz').stat().st_ino, previous['inode'])
             self.assertEqual(runtime.state.read_bytes(), previous['state'])
@@ -441,7 +453,7 @@ class AppRuntimeTests(unittest.TestCase):
         example = replace(sites.DEFAULT, key='example', name='Example', available=True)
         store = self.root / '.comic-shared'
         library = self.sites()
-        with patch('comic_archive.sites.SITES', (sites.DEFAULT, example)), patch('comic_archive.osdep.hide') as hide:
+        with patch('comic_archive.sites.SITES', (sites.DEFAULT, example)), patch.object(sites, 'ARCHIVE_SITES', sites.ARCHIVE_SITES + (example,)), patch('comic_archive.osdep.hide') as hide:
             library.start()
             self.assertIsNone(library.change_site(example))
             self.assertEqual(library.site, example)

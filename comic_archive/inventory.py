@@ -176,22 +176,8 @@ class Inventory:
                 if not self.db.execute("SELECT 1 FROM settings WHERE key='image_structure_recheck'").fetchone():
                     self.db.execute("UPDATE episodes SET status='queued',error_code=NULL,attempts=0 "
                                     "WHERE status='failed' AND error_code='job_failed' "
-                                    "AND access_state IN " + sites.sql_list(sites.ACCESS) + " AND attempts>=?", (MAX_FAILED_ATTEMPTS,))
+                                    "AND access_state IN " + sites.sql_list(sites.DOWNLOAD_ACCESS) + " AND attempts>=?", (MAX_FAILED_ATTEMPTS,))
                     self.db.execute("INSERT INTO settings VALUES ('image_structure_recheck','1')")
-                # The previous reader equated a product entry with paid access,
-                # rejecting valid product flags independently of actual rights.
-                # Old generic failures cannot identify that condition: offer
-                # accessible Webtoon failures one bounded retry cycle, once.
-                if not self.db.execute("SELECT 1 FROM settings WHERE key='webtoon_product_flag_recheck'").fetchone():
-                    repaired = self.db.execute("UPDATE episodes SET status='queued',error_code=NULL,attempts=0 "
-                        "WHERE status='failed' AND error_code='job_failed' "
-                        "AND access_state IN ('webtoon_free','webtoon_unlocked') "
-                        "AND attempts>=?", (MAX_FAILED_ATTEMPTS,)).rowcount
-                    self.db.execute("INSERT INTO settings VALUES ('webtoon_product_flag_recheck','1')")
-                    if repaired:
-                        logging.getLogger('comic_archive.download').info(
-                            'inventory recovery: reason=webtoon_product_flag retry_candidates=%s budget=%s once=true',
-                            repaired, MAX_FAILED_ATTEMPTS)
                 # Earlier versions counted every start. Starts that did not end in a failure of the episode's
                 # own are forgotten once, so one later failure does not set the episode aside.
                 if not self.db.execute("SELECT 1 FROM settings WHERE key='attempts_count_failures'").fetchone():
@@ -373,24 +359,6 @@ class Inventory:
         row=self.db.execute("SELECT value FROM settings WHERE key='queue_priority'").fetchone()
         from .expiry import queue_priority
         return queue_priority(row[0] if row else 'expiring_first')
-
-    def enable_tappytoon_entitlement_discovery(self):
-        """Retire never-attempted availability-only seeds, preserving reader work."""
-        marker = 'tappytoon_entitlement_discovery_enabled'
-        if self.db.execute('SELECT 1 FROM settings WHERE key=?', (marker,)).fetchone():
-            return
-        with self.db:
-            corrected = self.db.execute(
-                "UPDATE episodes SET status='unavailable',access_state='unavailable_or_unverified',error_code=NULL "
-                "WHERE access_state='tappytoon_readable' AND status='queued' AND attempts=0 "
-                "AND archive_path IS NULL AND file_signature IS NULL "
-                "AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.episode_id=episodes.id "
-                "AND o.access_state IN ('tappytoon_free','tappytoon_unlocked','tappytoon_limited'))").rowcount
-            self.db.execute('INSERT INTO settings VALUES (?,?)', (marker, '1'))
-        if corrected:
-            logging.getLogger('comic_archive.download').info(
-                'inventory correction: provider=tappytoon reason=availability_not_entitlement '
-                'unattempted_candidates=%s files_changed=false once=true', corrected)
 
     def enable_series_header_fallback(self):
         """Reconsider old header-only gaps once; successful scan/reader still required."""
@@ -864,14 +832,14 @@ class Inventory:
                     FROM observations WHERE access_state IN '''+sites.sql_list(sites.FREE)+''' AND observation_epoch(observed_at)<=?
                     GROUP BY episode_id
                 ) recent ON recent.episode_id=e.id
-                WHERE e.status IN ('queued','failed') AND e.access_state IN '''+sites.sql_list(sites.FREE)+''' AND '''+clause(self.db)+scope+'''
+                WHERE e.status IN ('queued','failed') AND e.access_state IN '''+sites.sql_list(sites.FREE & sites.DOWNLOAD_ACCESS)+''' AND '''+clause(self.db)+scope+'''
                 ORDER BY CASE WHEN e.error_code='asset_read_unavailable' THEN 1 ELSE 0 END,
                          recent_free_candidate DESC,
                          CASE WHEN recent.last_free >= ? - 86400 THEN recent.last_free END DESC,
                          e.series_id,e.episode_order,e.id
             ''',(now,now,now))]
         else:
-            query = "SELECT * FROM episodes WHERE status IN ('queued','failed')"
+            query = "SELECT * FROM episodes WHERE status IN ('queued','failed') AND access_state IN " + sites.sql_list(sites.DOWNLOAD_ACCESS)
             query += ' AND ' + clause(self.db, 'episodes') + scope
         # Bulk preservation saves existing unlocks first. The independent
         # free-only daily policy above still prioritizes recent free changes.
@@ -898,10 +866,8 @@ class Inventory:
         # writer. Admit the same one-time recheck here so Continue schedules a
         # download; opening the writer above consumes it and resets the budget.
         image_recheck = self.db.execute("SELECT 1 FROM settings WHERE key='image_structure_recheck'").fetchone() is None
-        product_recheck = self.db.execute("SELECT 1 FROM settings WHERE key='webtoon_product_flag_recheck'").fetchone() is None
         rows=[row for row in rows if not failing(row) or row['attempts']<MAX_FAILED_ATTEMPTS
-              or (image_recheck and row['access_state'] in sites.ACCESS)
-              or (product_recheck and row['access_state'] in ('webtoon_free', 'webtoon_unlocked'))]
+              or (image_recheck and row['access_state'] in sites.ACCESS)]
         # Stable: retain fair retries and recent-free order within each tier, with failing episodes last. The
         # rest of a series an episode failed in comes just before them, after every other series', so one
         # broken series is never between a step and the others; an episode about to expire keeps its place.

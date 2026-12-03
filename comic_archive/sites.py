@@ -93,6 +93,7 @@ UNLOCKED = frozenset(site.unlocked for site in ARCHIVE_SITES)
 READABLE = frozenset(site.readable for site in ARCHIVE_SITES)
 LIMITED = frozenset(site.limited for site in ARCHIVE_SITES)
 ACCESS = FREE | UNLOCKED | READABLE | LIMITED
+DOWNLOAD_ACCESS = frozenset(mark for site in SITES for mark in (site.free, site.unlocked, site.readable, site.limited))
 # Every account list Go can read, whichever site it belongs to.
 LISTS = frozenset(name for site in SITES for name in site.lists) | {'public_catalog'}
 

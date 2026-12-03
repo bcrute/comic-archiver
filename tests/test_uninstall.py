@@ -14,8 +14,13 @@ from comic_archive.session import store_session
 
 def sign_in(place, site=sites.DEFAULT):
     session = place / '.comic-session'
-    store_session({'cookies': [{'name': 'session', 'value': 'PRIVATE_COOKIE', 'domain': site.cookie_domains[0]}],
-                   'origins': []}, session, site)
+    if site.available:
+        store_session({'cookies': [{'name': 'session', 'value': 'PRIVATE_COOKIE', 'domain': site.cookie_domains[0]}],
+                       'origins': []}, session, site)
+    else:
+        session.mkdir(parents=True, exist_ok=True)
+        (session / 'site').write_text(site.key)
+        (session / 'state.json').write_text('{"cookies":[],"origins":[]}')
     (session / 'state.tmp').write_text('PRIVATE_HALF_SAVED')
     return session
 
@@ -47,7 +52,7 @@ class UninstallTests(unittest.TestCase):
 
     def test_every_sign_in_and_cloud_key_goes_from_every_library_folder_and_saved_episodes_stay(self):
         chosen, opened, never = self.home / 'drive/Comic Archiver', self.home / 'old/Comic Archiver', self.home / 'other'
-        sessions = [sign_in(self.root), sign_in(self.root / 'Webtoon', sites.SITES[1]), sign_in(chosen / 'Tappytoon', sites.SITES[2]),
+        sessions = [sign_in(self.root), sign_in(self.root / 'Webtoon', sites.named('webtoon')), sign_in(chosen / 'Tappytoon', sites.named('tappytoon')),
                     sign_in(opened)]
         untouched = sign_in(never)
         episodes = [episode(self.root), episode(self.root / 'Webtoon'), episode(opened)]
@@ -120,7 +125,7 @@ class UninstallTests(unittest.TestCase):
         # The link is a file inside the library, and a library can come from anywhere: only the shared
         # settings in the library folder itself are the app's to clear.
         place = self.root / 'Webtoon'
-        sign_in(place, sites.SITES[1])
+        sign_in(place, sites.named('webtoon'))
         elsewhere = self.home / 'elsewhere/.comic-shared'
         connection(elsewhere / 'cloud')
         connection(self.root / '.comic-shared/cloud')
@@ -257,14 +262,14 @@ class UninstallTests(unittest.TestCase):
         self.addCleanup(library.stop, 0)
         library.start()
         tapas_state = library.runtime('tapas').state
-        webtoon_state = library.runtime('webtoon').state
+        self.assertIsNone(library.runtime('webtoon'))
         library.stop(0)
         disconnected = self.home / 'disconnected'
         drive.rename(disconnected)
         self.assertTrue(tapas_state.is_file())
         uninstall.sign_out_elsewhere(sites.DEFAULT, self.root / 'Tapas')
         self.assertFalse(tapas_state.exists())
-        self.assertTrue(webtoon_state.is_file())
+        self.assertTrue((disconnected / 'Webtoon/.comic-session/state.json').is_file())
         self.assertEqual((disconnected / saved.relative_to(drive)).read_bytes(), b'saved')
 
     def test_the_apps_own_folders_go_and_nothing_beside_them(self):

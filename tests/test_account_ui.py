@@ -193,16 +193,16 @@ class AccountUITests(unittest.TestCase):
         with Inventory(self.workspace.library, read_only=True) as inventory:
             self.assertEqual(inventory.pending(), [])
 
-    def test_unchecking_only_free_during_a_tappytoon_download_preserves_other_types_and_files(self):
-        (self.workspace.session/'site').write_text('tappytoon\n')
-        task, _ = self.running_batch(access='tappytoon_free')
+    def test_unchecking_only_free_during_a_tapas_download_preserves_other_types_and_files(self):
+        (self.workspace.session/'site').write_text('tapas\n')
+        task, _ = self.running_batch(access='tapas_free')
         saved = self.workspace.library/'kept.cbz'
         saved.write_bytes(b'existing archive')
         with Inventory(self.workspace.library) as inventory:
             inventory.observe('43', 'Paid series', [
-                {'id': '82', 'title': 'Owned', 'order': 1, 'access_state': 'tappytoon_unlocked'},
-                {'id': '83', 'title': 'Companion', 'order': 2, 'access_state': 'tappytoon_free'},
-                {'id': '84', 'title': 'Rental', 'order': 3, 'access_state': 'tappytoon_limited'},
+                {'id': '82', 'title': 'Owned', 'order': 1, 'access_state': 'tapas_unlocked'},
+                {'id': '83', 'title': 'Companion', 'order': 2, 'access_state': 'tapas_free'},
+                {'id': '84', 'title': 'Rental', 'order': 3, 'access_state': 'tapas_limited'},
             ], 'fixture')
         choices = dict(bought=True, free=False, limited=True, unclassified=True)
         with patch.object(account_ui.time, 'sleep', side_effect=lambda _: self.cancelled_batch(task)):
@@ -921,23 +921,6 @@ class AccountUITests(unittest.TestCase):
         self.end_batch(task,{'status':'ok','result':{'run_id':run,'status':'cancelled',**self.CANCELLED}})
         self.ticks()
         self.assertEqual(self.waiting_for_go(),('stopped',[]))
-
-    def test_go_continues_a_paused_download_of_another_site_past_that_sites_own_lists(self):
-        (self.workspace.session/'site').write_text('tappytoon\n')
-        self.registry.start_account(LOCAL_OWNER,self.workspace.id)
-        # Tappytoon's three lists were read, then a chapter stopped the download.
-        self.change("UPDATE lists SET read_at=?, complete=1, observed_series_count=1",datetime.now(timezone.utc).isoformat())
-        self.change("UPDATE state SET status='held', code='task_failed', stage='series'")
-        def saved_lists():
-            db=download_control._connect(self.queue)
-            try:return sorted(tuple(row) for row in db.execute('SELECT * FROM lists'))
-            finally:db.close()
-        lists=saved_lists()
-        self.assertEqual(len(lists),3)
-        self.assertEqual(self.registry.account_status(LOCAL_OWNER,self.workspace.id)['status'],'held')
-        self.assertEqual(self.registry.start_account(LOCAL_OWNER,self.workspace.id)['status'],'running')
-        self.assertEqual(saved_lists(),lists)
-        self.assertEqual(self.state()['stage'],'series')
 
     def test_go_still_meets_a_hold_that_arrived_after_pause(self):
         task,_=self.running_batch()

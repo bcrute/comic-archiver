@@ -326,8 +326,6 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                 identity = adapter.account_identity()
                 inventory.bind_account(identity)
                 adapter.expected_account_id = identity
-                if getattr(adapter, 'supports_entitlement_discovery', False) is True:
-                    inventory.enable_tappytoon_entitlement_discovery()
                 if getattr(adapter, 'supports_series_seed', False) is True:
                     inventory.enable_series_header_fallback()
                 if getattr(adapter, 'supports_novels', False) is True:
@@ -1036,8 +1034,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
     transport = getattr(adapter, 'transport', None)
     previous_interval = getattr(transport, 'interval', None)
     if metadata_speed in ('medium', 'slow') and isinstance(transport, Transport):
-        other = isinstance(getattr(adapter, 'site', None), sites.Site) and adapter.site != sites.DEFAULT
-        transport.interval = relative_policy(metadata_speed, other_site=other)['metadata_interval']
+        transport.interval = relative_policy(metadata_speed)['metadata_interval']
     try:
         if history_retry:
             options['history_retry'] = history_retry

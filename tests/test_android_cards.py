@@ -59,7 +59,7 @@ class AndroidCardTests(unittest.TestCase):
             return self.cards.card(self.registry, now=self.at, **options)
 
     def sign_in(self):
-        android_session.mark_signed_in(self.registry.session, sites.named('webtoon'))
+        android_session.mark_signed_in(self.registry.session, sites.DEFAULT)
 
     def test_a_card_says_what_the_desktop_would_from_sign_in_to_saving(self):
         first = self.card()
@@ -74,7 +74,7 @@ class AndroidCardTests(unittest.TestCase):
         ready = self.card()
         # A downloader that is not running is ready to start with the download, not offline.
         self.assertEqual(said(ready), ('Ready to save', 'Ready', ('Ready to save', False)))
-        self.assertEqual((ready['site'], ready['name']), ('webtoon', 'Webtoon'))
+        self.assertEqual((ready['site'], ready['name']), ('tapas', 'Tapas'))
         self.assertEqual(ready['rows'][4]['value'], 'Medium')
         self.registry.account = {'configured': True, 'status': 'running', 'phase': 'archive', 'speed': 'medium'}
         for state in ('busy', 'stopping'):
@@ -202,11 +202,11 @@ class AndroidCardTests(unittest.TestCase):
         self.sign_in()
         self.registry.account = {'configured': True, 'status': 'held', 'code': 'source_refused', 'speed': 'medium'}
         held = self.card()
-        self.assertEqual(said(held), ('Your download is paused', 'Paused', ('Webtoon declined the request', True)))
+        self.assertEqual(said(held), ('Your download is paused', 'Paused', ('Tapas declined the request', True)))
         self.assertEqual(held['rows'][4], {'name': 'Speed', 'value': 'Medium', 'warning': False})
         self.registry.unreadable = True
         lost = self.card()
-        self.assertEqual(said(lost), ('Status unavailable', 'Status unavailable', ('Webtoon declined the request', True)))
+        self.assertEqual(said(lost), ('Status unavailable', 'Status unavailable', ('Tapas declined the request', True)))
         self.assertEqual(lost['message'], 'Could not refresh progress. Start or resume this site to refresh it; '
                                           'your saved work is retained.')
         self.registry.unreadable = False
@@ -250,37 +250,16 @@ class OpenedLibrary(unittest.TestCase):
 
 class SiteCardsBridgeTests(OpenedLibrary):
     def test_site_cards_gives_a_card_for_each_opened_site_and_tells_only_the_shown_one_its_sign_in(self):
-        other = self.root / 'Webtoon'
-        with patch('comic_archive.account_ui.reopen', return_value=False):
-            self.assertTrue(self.call('open_site', root=str(other), base_root=str(self.root), site_key='webtoon')['ok'])
-        asked = []
+        for key in ('webtoon', 'tappytoon'):
+            other = self.root / sites.named(key).name
+            self.assertFalse(self.call('open_site', root=str(other), base_root=str(self.root), site_key=key)['ok'])
+            self.assertFalse(other.exists())
+        answer = self.call('site_cards', base_root=str(self.root), shown='tapas', signed_in=False)
+        self.assertTrue(answer['ok'], answer)
+        self.assertEqual([card['site'] for card in answer['result']['cards']], ['tapas'])
 
-        class Kept:
-            def card(self, registry, *, signed_in=None, now=None):
-                if registry.root == other and len(asked) == 1:
-                    raise ArchiveError('unreadable')
-                asked.append((registry.root, signed_in))
-                return {'site': registry.root.name}
-
-        registries = {str(root): types.SimpleNamespace(root=root) for root in app_bridge._open}
-        with patch.dict(app_bridge._catalog_registries, registries), patch.dict(app_bridge._cards, kept=Kept()):
-            answer = self.call('site_cards', base_root=str(self.root), shown='webtoon', signed_in=False)
-            # A site whose card cannot be read is left out; the rest are still given.
-            self.assertEqual(answer['result'], {'cards': [{'site': self.root.name}]})
-            asked.clear()
-            asked.append(None)
-            asked.append(None)
-            answer = self.call('site_cards', base_root=str(self.root), shown='webtoon', signed_in=False)
-            self.assertEqual(asked[2:], [(self.root, None), (other, False)])
-            self.assertEqual(len(answer['result']['cards']), 2)
-            self.assertEqual(self.call('site_cards', base_root=str(other))['result'], {'cards': []})
-            for bad in ({'root': str(self.root)}, {'shown': 3}, {'signed_in': 'yes'}):
-                self.assertFalse(self.call('site_cards', base_root=str(self.root), **bad)['ok'], bad)
-        # With nothing kept yet, the real reader is made and words each site's card.
-        with patch('comic_archive.worker_host.status', return_value={'running': False}):
-            real = self.call('site_cards', base_root=str(self.root))
-        self.assertEqual([(card['site'], card['title']) for card in real['result']['cards']],
-                         [('tapas', 'Sign in to get started'), ('webtoon', 'Sign in to get started')])
+        for bad in ({'shown': 3}, {'signed_in': 'yes'}):
+            self.assertFalse(self.call('site_cards', base_root=str(self.root), **bad)['ok'])
 
 
 class EpisodeInventoryBridgeTests(OpenedLibrary):
@@ -542,7 +521,7 @@ class EpisodeInventoryBridgeTests(OpenedLibrary):
         all_off = self.call('choose_comics', base_root=str(self.root), chosen=False)
         self.assertTrue(all_off['ok'], all_off)
         self.assertEqual(self.call('site_cards', base_root=str(self.root))['result']['cards'][0]['bulk'], 'off')
-        self.assertEqual(set(all_off['result']['choices']), {'tapas', 'webtoon', 'tappytoon'})
+        self.assertEqual(set(all_off['result']['choices']), {'tapas'})
         self.assertTrue(all(not value['default'] and not value['exceptions']
                             for value in all_off['result']['choices'].values()))
         wrong = self.call('choose_comics', base_root=str(self.root.parent / 'different'), chosen=True)

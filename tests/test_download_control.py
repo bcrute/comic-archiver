@@ -362,12 +362,6 @@ class Controller(unittest.TestCase):
                     if os.name == 'posix':
                         self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
 
-    def test_tappytoon_phone_list_mode_finishes_without_downloading_until_file_mode_and_start(self):
-        self.check_android_list_mode('tappytoon', ['unlocked', 'subscribed', 'recent'])
-
-    def test_webtoon_phone_list_mode_finishes_without_downloading_until_file_mode_and_start(self):
-        self.check_android_list_mode('webtoon', ['subscribed', 'unlocked'])
-
     def test_catalog_cap_is_informational_but_a_failed_page_remains_actionable(self):
         from comic_archive import tapas_catalog
         self.go()
@@ -540,25 +534,6 @@ class Controller(unittest.TestCase):
         self.assertEqual((lists['checked'], lists['total'], 'current' in lists), (3, 3, False))
         self.assertEqual([self.lists()[name]['read_at'] for name in ('free_episodes', 'wait_until_free')], [None, None])
 
-    def only_the_unlocked_list_is_read(self, name):
-        (self.session / 'site').write_text(name + '\n')
-        self.only_paid()
-        self.go()
-        # The Unlocked list names the purchases here: no purchase history is asked for, and no other list is read.
-        self.assertNotIn('history_round', self.published()[1]['args'])
-        self.read_lists(['unlocked'])
-        self.tick()
-        lists = dc.status(self.session, self.library)['lists']
-        self.assertEqual((lists['checked'], lists['total'], 'current' in lists), (1, 1, False))
-        self.assertEqual({row['read_at'] for category, row in self.lists().items() if category != 'unlocked'}, {None})
-        self.assertNotEqual(self.state()['stage'], 'lists')
-
-    def test_with_only_paid_chosen_webtoon_reads_its_unlocked_list_alone(self):
-        self.only_the_unlocked_list_is_read('webtoon')
-
-    def test_with_only_paid_chosen_tappytoon_reads_its_unlocked_list_alone(self):
-        self.only_the_unlocked_list_is_read('tappytoon')
-
     def test_get_list_does_not_replace_an_active_download(self):
         task, _ = self.downloading()
         with self.assertRaises(dc.LibraryBusy):
@@ -682,34 +657,6 @@ class ControllerTests(Controller):
         self.assertEqual({key for key, row in self.lists().items() if row['read_at']},
                          {'subscribed', 'updated', 'recent'})
 
-    def check_empty_unlocked_list(self, name):
-        (self.session / 'site').write_text(name + '\n')
-        self.only_paid()
-        for complete in (False, True):
-            with self.subTest(site=name, complete=complete):
-                self.later()
-                dc.start(self.session, self.library, list_only=True)
-                _, request = self.published()
-                self.assertEqual(request['operation'], 'sync')
-                self.assertTrue(request['args']['scan_only'])
-                self.assertEqual(request['args']['categories'], ['unlocked'])
-                self.assertNotIn('history_round', request['args'])
-                self.ok(counted(refresh={'reading_lists': [{'category': 'unlocked', 'complete': complete,
-                                                            'observed_series_count': 0}]}))
-                self.tick()
-                account = dc.status(self.session, self.library)
-                self.assertTrue(account['episode_list_ready'])
-                self.assertEqual(account['episode_list_partial'], not complete)
-                self.assertEqual(account['status'], 'stopped')
-                self.assertEqual(self.requests(), [])
-                self.assertEqual({row['category'] for row in self.lists().values() if row['read_at']}, {'unlocked'})
-
-    def test_webtoon_empty_partial_unlocked_list_is_retried_and_can_finish_empty(self):
-        self.check_empty_unlocked_list('webtoon')
-
-    def test_tappytoon_empty_partial_unlocked_list_is_retried_and_can_finish_empty(self):
-        self.check_empty_unlocked_list('tappytoon')
-
     def test_speed_change_keeps_an_unpaced_list_request_running(self):
         self.go()
         task, request = self.published()
@@ -804,17 +751,6 @@ class ControllerTests(Controller):
             self.assertEqual([row['id'] for row in inventory.scan_candidates()], ['42'])
 
     # The record itself.
-
-    def test_webtoon_schedules_its_unlocked_list_after_subscriptions(self):
-        (self.session / 'site').write_text('webtoon\n')
-        self.go()
-        _, first = self.published()
-        self.assertEqual(first['args']['categories'], ['subscribed'])
-        self.ok(counted(refresh={'reading_lists': [{'category': 'subscribed', 'complete': True,
-                                                   'observed_series_count': 0}]}))
-        _, second = self.published()
-        self.assertEqual(second['args']['categories'], ['unlocked'])
-        self.assertEqual(list(self.lists()), ['subscribed', 'unlocked'])
 
     def test_go_makes_a_private_record_with_the_sites_lists_and_reads_the_first_one(self):
         self.assertEqual(dc.status(self.session, self.library), {'configured': False})
@@ -1208,33 +1144,6 @@ class ControllerTests(Controller):
         self.go()
         self.assertNotIn('audit', self.status())
         self.assertEqual(self.published()[1]['operation'], 'audit_account')
-
-    def test_continue_after_old_webtoon_image_failures_downloads_before_auditing_again(self):
-        self.go()
-        self.read_lists()
-        self.published()
-        self.ok({'verified_inventory_episode_count': 0, 'missing_recorded_accessible_episode_count': 1,
-                 'inventory_index_problem_count': 0, 'unindexed_archive_count': 0, 'archive_integrity_passed': True})
-        self.tick()
-        with Inventory(self.library) as inventory:
-            inventory.observe('42', 'S', [{'id': '81', 'title': 'E', 'order': 1, 'access_state': 'webtoon_free'}], 'subscribed')
-            for _ in range(3):
-                inventory.mark('81', 'failed', 'job_failed', attempted=True)
-            inventory.db.execute("DELETE FROM settings WHERE key='image_structure_recheck'")
-            inventory.db.commit()
-        self.assertEqual((self.state()['status'], self.state()['code']), ('held', 'archive_incomplete'))
-        self.go()
-        self.assertNotIn('audit', self.status())
-        self.assertEqual(self.published()[1]['operation'], 'archive_discovered')
-        with Inventory(self.library) as inventory:
-            self.assertEqual([row['id'] for row in inventory.pending()], ['81'])
-            inventory.mark('81', 'archived')
-        self.ok(counted(archived_episode_ids=['81'], downloaded_pages=1, downloaded_bytes=10))
-        self.assertEqual(self.published()[1]['operation'], 'audit_account')
-        self.ok({'verified_inventory_episode_count': 1, 'missing_recorded_accessible_episode_count': 0,
-                 'inventory_index_problem_count': 0, 'unindexed_archive_count': 0, 'archive_integrity_passed': True})
-        self.tick()
-        self.assertEqual(self.state()['status'], 'finished')
 
     def test_episodes_the_app_cannot_save_yet_never_hold_a_download_but_one_a_retry_could_save_does(self):
         # A Tapas user's download stopped at the check over and over for 50 such episodes: Go could never change them.

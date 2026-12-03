@@ -26,12 +26,6 @@ class IdentitySite(http.server.BaseHTTPRequestHandler):
         content_type = 'application/json'
         if path == '/who-am-i':
             body = json.dumps({'data': {'user': {'id': 11 if active else -1}}, 'error_details': None})
-        elif path == '/en/member/userInfo':
-            body = json.dumps({'loginUser': active, 'loginId': 'fixture-account' if active else None})
-        elif path == '/en/me/library/unlocked/comics':
-            content_type = 'text/html'
-            state = {'props': {'initialState': {'oauth2': {'user': {'id': 11 if active else None}}}}}
-            body = '<script id="__NEXT_DATA__">' + json.dumps(state) + '</script>'
         elif path == '/':
             content_type = 'text/html'
             body = '<!doctype html><title>Local sign-in fixture</title>'
@@ -85,12 +79,11 @@ def exercise(origin, server):
                         page.wait_for_timeout(25)
                     result = signed_in(page.evaluate(SIGNIN_READ), local_site)
                     answers.append(result[0] if result else None)
-                expected = [None, 'fixture-account' if site.key == 'webtoon' else '11', None]
+                expected = [None, '11', None]
                 if answers != expected:
                     raise RuntimeError(site.key + ': a cached identity survived a sign-in or sign-out')
                 requests = [path for path in server.observed[before:] if path != '/favicon.ico']
-                expected_path = {'tapas': '/who-am-i', 'webtoon': '/en/member/userInfo',
-                                 'tappytoon': '/en/me/library/unlocked/comics'}[site.key]
+                expected_path = '/who-am-i'
                 if requests != [expected_path] * 3:
                     raise RuntimeError(site.key + ': identity requests did not reach the expected local route')
                 observed[site.key] = {'fresh_guest_login_logout': True, 'identity_requests': len(requests)}

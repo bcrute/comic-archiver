@@ -150,14 +150,14 @@ class NativeSignInAttemptTests(unittest.TestCase):
     def test_switching_workspace_invalidates_old_probe_and_preserves_originals_and_shared_setup(self):
         original = self.root / 'Library/kept.cbz'
         original.write_bytes(b'fixture-original-archive')
-        next_root = sites.folder(self.root, sites.named('webtoon'))
-        self.delayed_verification(lambda: self.call('prepare_workspace', root=str(next_root),
-            base_root=str(self.root), site_key='webtoon'))
-        self.assertEqual(original.read_bytes(), b'fixture-original-archive')
-        self.assertEqual(Path.cwd(), self.before)
-        self.assertEqual(sites.of_session(next_root / '.comic-session'), sites.named('webtoon'))
-        self.assertEqual(shared.folder(next_root / 'Library'), shared.folder(self.root / 'Library'))
-        self.assertFalse(android_session.is_signed_in(next_root / '.comic-session'))
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            next_root = Path(directory) / 'library'
+            self.delayed_verification(lambda: self.call('prepare_workspace', root=str(next_root),
+                base_root=str(next_root), site_key='tapas'))
+            self.assertEqual(original.read_bytes(), b'fixture-original-archive')
+            self.assertEqual(Path.cwd(), self.before)
+            self.assertFalse(android_session.is_signed_in(next_root / '.comic-session'))
 
     def test_a_verified_answer_that_expires_before_native_commit_cannot_be_saved(self):
         self.assertTrue(self.attempt(timeout_ms=1_000)['ok'])
@@ -175,7 +175,7 @@ class NativeSignInAttemptTests(unittest.TestCase):
             legacy = self.call('signin_probe', session_root=str(self.session))
             other = self.call('signin_probe', session_root=str(self.session), attempt=1, site_key='webtoon')
         self.assertFalse(legacy['result']['signed_in'])
-        self.assertFalse(other['result']['signed_in'])
+        self.assertFalse(other['ok'])
         probe.assert_not_called()
         other_probe.assert_not_called()
         self.assertFalse(android_session.is_signed_in(self.session))
@@ -188,149 +188,6 @@ class NativeSignInAttemptTests(unittest.TestCase):
             self.assertEqual(self.probe(token=2)['result'], VERIFIED)
         self.assertFalse(self.commit()['ok'])
         self.assertTrue(self.commit(token=2)['ok'])
-
-    def test_another_site_opens_while_one_saves_and_showing_a_saving_site_never_holds_it(self):
-        next_root = self.root / 'Webtoon'
-        with patch('comic_archive.worker_host.status',
-                   side_effect=lambda session: {'running': session == self.session}), \
-                patch('comic_archive.account_ui.reopen', return_value=False) as reopen, \
-                patch.object(app_bridge, '_close_browser') as close:
-            answer = self.call('prepare_workspace', root=str(next_root),
-                               base_root=str(self.root), site_key='webtoon')
-            self.assertTrue(answer['ok'], answer)
-            self.assertEqual(reopen.call_args.args[0].root, next_root)
-            reopen.reset_mock()
-            close.reset_mock()
-            # Back to the site that is saving: shown again, with its download left as it is.
-            back = self.call('prepare_workspace', root=str(self.root))
-            self.assertEqual(back['result'], {'root': str(self.root), 'library': str(self.root / 'Library'),
-                'session': str(self.session), 'site_key': 'tapas', 'held': False})
-            reopen.assert_not_called()
-            close.assert_not_called()
-            self.assertEqual(app_bridge._workspace['root'], self.root)
-            self.assertEqual(set(app_bridge._open), {self.root, next_root})
-            # A saving folder this app did not open itself is still refused.
-            app_bridge._open.clear()
-            self.assertFalse(self.call('prepare_workspace', root=str(self.root))['ok'])
-            reopen.assert_not_called()
-        self.assertEqual(Path.cwd(), self.before)
-
-    def test_a_site_opened_only_for_its_counts_leaves_the_shown_site_and_its_sign_in_attempt_alone(self):
-        next_root = self.root / 'Webtoon'
-        self.attempt()
-        with patch('comic_archive.account_ui.reopen', return_value=False) as reopen, \
-                patch('comic_archive.network_android.configure') as configure:
-            quiet = self.call('open_site', root=str(next_root), base_root=str(self.root), site_key='webtoon')
-            self.assertTrue(quiet['ok'], quiet)
-            self.assertEqual(reopen.call_count, 1)
-            configure.assert_not_called()
-            self.assertEqual(app_bridge._workspace['root'], self.root)
-            self.assertEqual(set(app_bridge._open), {self.root, next_root})
-            self.assertTrue(app_bridge._signin_attempts[self.session]['active'])
-            # Asked again, an opened site is left exactly as it is.
-            again = self.call('open_site', root=str(next_root), base_root=str(self.root), site_key='webtoon')
-            self.assertEqual(again['result']['site_key'], 'webtoon')
-            self.assertEqual(reopen.call_count, 1)
-            self.assertFalse(self.call('prepare_workspace', root=str(next_root), base_root=str(self.root),
-                                       site_key='webtoon', show='no')['ok'])
-            # Showing it afterwards is the usual opening.
-            self.assertTrue(self.call('prepare_workspace', root=str(next_root), base_root=str(self.root),
-                                      site_key='webtoon')['ok'])
-            self.assertEqual(app_bridge._workspace['root'], next_root)
-            self.assertFalse(app_bridge._signin_attempts[self.session]['active'])
-
-    def test_all_sites_adds_the_counts_of_every_opened_site_and_leaves_out_one_that_cannot_be_read(self):
-        from comic_archive.errors import ArchiveError
-        roots = {key: self.root / name for key, name in (('webtoon', 'Webtoon'), ('tappytoon', 'Tappytoon'))}
-        for key, root in roots.items():
-            self.assertTrue(self.call('open_site', root=str(root), base_root=str(self.root), site_key=key)['ok'])
-        counts = {self.root: (3, 6), roots['webtoon']: (4, 5)}
-
-        class Registry:
-            workspace_id = 'w'
-
-            def __init__(self, root):
-                self.root = root
-
-            def saved_files(self, owner, workspace_id, summary):
-                if self.root not in counts:
-                    raise ArchiveError('unreadable')
-                episodes, files = counts[self.root]
-                return {'episode_count': episodes, 'file_count': files, 'locations': []}
-
-        with patch.dict(app_bridge._catalog_registries, {str(root): Registry(root) for root in app_bridge._open}):
-            answer = self.call('all_sites', base_root=str(self.root))
-            self.assertEqual(answer['result'], {'sites': ['tapas', 'webtoon'], 'episodes': 7, 'files': 11})
-            self.assertFalse(self.call('all_sites', base_root=str(self.root), root=str(self.root))['ok'])
-            # Another working library's sites are not this one's.
-            other = self.call('all_sites', base_root=str(self.root / 'Webtoon'))
-            self.assertEqual(other['result'], {'sites': [], 'episodes': 0, 'files': 0})
-
-    def test_every_opened_site_keeps_its_own_settings_and_connection_report(self):
-        (self.root / 'net.json').write_text('{"connection":"wifi","metered":false}')
-        next_root = self.root / 'Webtoon'
-        self.assertTrue(self.call('prepare_workspace', root=str(next_root),
-            base_root=str(self.root), site_key='webtoon')['ok'])
-        (next_root / 'net.json').write_text('{"connection":"cellular","metered":true}')
-        shown = self.call('settings', root=str(next_root))['result']
-        other = self.call('settings', root=str(self.root))['result']
-        self.assertEqual((shown['connection'], shown['allowed']), ('cellular', False))
-        self.assertEqual((other['connection'], other['allowed']), ('wifi', True))
-        # A folder this app never opened is still refused.
-        self.assertFalse(self.call('settings', root=str(self.root / 'Tappytoon'))['ok'])
-
-    def test_each_site_starts_with_its_own_sign_in_store_and_only_its_own_download_guards_it(self):
-        next_root = self.root / 'Webtoon'
-        self.assertTrue(self.call('prepare_workspace', root=str(next_root),
-            base_root=str(self.root), site_key='webtoon')['ok'])
-        first, second, later = (lambda url: 'a=1'), (lambda url: 'b=2'), (lambda url: 'c=3')
-        self.addCleanup(app_bridge._seams.update, site_key=None)
-        app_bridge.set_cookie_seams(first, None, 'tapas')
-        app_bridge.set_cookie_seams(second, None, 'webtoon')
-        started = []
-        def start(session, library, source, sink, status_path, **options):
-            started.append((session, source))
-            return {'running': True}
-        def roots(root):
-            return {'session_root': str(root / '.comic-session'), 'library_root': str(root / 'Library'),
-                    'network_status_path': str(root / 'net.json')}
-        with patch('comic_archive.worker_host.start_in_process', side_effect=start):
-            self.assertTrue(self.call('worker_start', **roots(self.root))['ok'])
-            self.assertTrue(self.call('worker_start', **roots(next_root))['ok'])
-        self.assertEqual(started, [(self.session, first), (next_root / '.comic-session', second)])
-        with patch('comic_archive.worker_host.status',
-                   side_effect=lambda session: {'running': session == self.session}):
-            app_bridge.set_cookie_seams(later, None, 'webtoon')
-            # Showing the saving site again registers its own store once more, which changes nothing.
-            app_bridge.set_cookie_seams(first, None, 'tapas')
-            with self.assertRaises(app_bridge._BridgeError):
-                app_bridge.set_cookie_seams(later, None, 'tapas')
-            with self.assertRaises(app_bridge._BridgeError):
-                app_bridge.deactivate_cookie_seams()
-        self.assertIs(app_bridge._cookie_seams('webtoon')[0], later)
-        self.assertIs(app_bridge._cookie_seams('tapas')[0], first)
-        # A store registered for one site never answers for another.
-        app_bridge._site_seams.pop('tapas')
-        app_bridge._seams.update(site_key='webtoon')
-        with self.assertRaises(app_bridge._BridgeError):
-            app_bridge._cookie_seams('tapas')
-
-    def test_pausing_or_stopping_another_site_leaves_the_first_sites_browser_alone(self):
-        next_root = self.root / 'Webtoon'
-        self.assertTrue(self.call('prepare_workspace', root=str(next_root),
-            base_root=str(self.root), site_key='webtoon')['ok'])
-        with patch('comic_archive.account_ui.pause') as pause, \
-                patch('comic_archive.worker_host.request_stop', return_value={'running': False}), \
-                patch.object(app_bridge, '_close_browser') as close:
-            self.assertTrue(self.call('pause', root=str(next_root))['ok'])
-            self.assertIsNone(pause.call_args.kwargs['on_stop_requested'])
-            self.assertTrue(self.call('worker_stop', session_root=str(next_root / '.comic-session'))['ok'])
-            close.assert_not_called()
-            # The first site is not the one showing, and is still worked on.
-            self.assertTrue(self.call('pause', root=str(self.root))['ok'])
-            self.assertIs(pause.call_args.kwargs['on_stop_requested'], app_bridge._interrupt_browser)
-            self.assertTrue(self.call('worker_stop', session_root=str(self.session))['ok'])
-            close.assert_called_once_with()
 
     def test_wrong_folder_site_and_invalid_attempt_shapes_are_refused_before_network(self):
         wrong = self.call('prepare_workspace', root=str(self.root / 'Tapas'),

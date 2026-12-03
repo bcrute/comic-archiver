@@ -16,17 +16,17 @@ class AndroidSessionTests(unittest.TestCase):
         self.directory = Path(temporary.name) / 'session'
 
     def test_a_complete_record_names_the_site_and_writes_no_cookie_data(self):
-        webtoon = sites.find('webtoon')
-        android_session.mark_signed_in(self.directory, webtoon)
+        site = sites.DEFAULT
+        android_session.mark_signed_in(self.directory, site)
         self.assertTrue(android_session.is_signed_in(self.directory))
-        self.assertIs(android_session.signed_in_site(self.directory), webtoon)
+        self.assertIs(android_session.signed_in_site(self.directory), site)
         # The existing core reads the same record, unchanged.
-        self.assertIs(sites.of_session(self.directory), webtoon)
+        self.assertIs(sites.of_session(self.directory), site)
         self.assertEqual({path.name for path in self.directory.iterdir()}, {'site', 'android.json'})
         marker = json.loads((self.directory / 'android.json').read_text())
         self.assertEqual(marker, {'schema_version': 1, 'platform': 'android', 'cookies': 'webview-store'})
         # The whole record is the site's key and the fixed marker: no cookie name or value anywhere.
-        self.assertEqual((self.directory / 'site').read_text(), 'webtoon')
+        self.assertEqual((self.directory / 'site').read_text(), 'tapas')
 
     def test_the_compatibility_state_is_empty_and_readable_by_the_existing_core(self):
         android_session.mark_signed_in(self.directory, sites.DEFAULT, compatibility_state=True)

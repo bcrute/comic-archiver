@@ -64,13 +64,13 @@ class DownloadSelectionTests(unittest.TestCase):
                 inventory.record_access('82', site.free, expires_at=None)
                 self.assertEqual({row['id'] for row in inventory.pending()}, {'81', '82'})
 
-    def test_every_tappytoon_selection_persists_and_queues_exactly_its_episodes(self):
+    def test_every_tapas_selection_persists_and_queues_exactly_its_episodes(self):
         with Inventory(self.root) as inventory:
             inventory.observe('42', 'Purchased series', [
-                episode('81', 'tappytoon_unlocked'), episode('82', 'tappytoon_free', 2)], 'fixture')
+                episode('81', 'tapas_unlocked'), episode('82', 'tapas_free', 2)], 'fixture')
             inventory.observe('43', 'Other series', [
-                episode('91', 'tappytoon_free'), episode('92', 'tappytoon_limited', 2),
-                episode('93', 'tappytoon_readable', 3)], 'fixture')
+                episode('91', 'tapas_free'), episode('92', 'tapas_limited', 2),
+                episode('93', 'tapas_readable', 3)], 'fixture')
         eligible = {'bought': {'81', '82'}, 'free': {'82', '91'}, 'limited': {'92'}, 'unclassified': {'93'}}
         for size in range(1, len(eligible) + 1):
             for enabled in combinations(eligible, size):

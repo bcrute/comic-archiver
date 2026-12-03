@@ -102,17 +102,16 @@ class ActionsTests(unittest.TestCase):
         self.assertEqual(self.refused(self.actions.poll), ('service_unavailable', error_text('service_unavailable')))
 
     def test_a_refusal_is_told_in_fixed_words_and_an_unexpected_failure_is_logged_by_kind_only(self):
-        tappytoon = sites.find('tappytoon')
-        self.runtime.site = tappytoon
-        cases = ((LibraryBusy('PRIVATE busy'), ('library_busy', error_text('library_busy', 'Tappytoon'))),
+        self.runtime.site = sites.DEFAULT
+        cases = ((LibraryBusy('PRIVATE busy'), ('library_busy', error_text('library_busy', 'Tapas'))),
                  (DeviceFileOpenUnavailable('PRIVATE opener'), ('device_file_open_unavailable', NO_OPENER)),
-                 (ArchiveError('PRIVATE refused'), ('request_unavailable', error_text('request_unavailable', 'Tappytoon'))))
+                 (ArchiveError('PRIVATE refused'), ('request_unavailable', error_text('request_unavailable', 'Tapas'))))
         for error, expected in cases:
             self.registry.start_account.side_effect = error
             self.assertEqual(self.refused(self.actions.go), expected)
         self.registry.start_account.side_effect = RuntimeError('PRIVATE /home/someone/cookies')
         with self.assertLogs('comic_archive.desktop', 'ERROR') as logged:
-            self.assertEqual(self.refused(self.actions.go), ('service_unavailable', error_text('service_unavailable', 'Tappytoon')))
+            self.assertEqual(self.refused(self.actions.go), ('service_unavailable', error_text('service_unavailable', 'Tapas')))
         self.assertIn('start_account: RuntimeError', logged.output[0])
         self.assertNotIn('PRIVATE', '\n'.join(logged.output))
         # A call with its own words for a failure says those instead.
@@ -129,12 +128,12 @@ class ActionsTests(unittest.TestCase):
                                    'library_root': '/chosen folder',
                                    'cloud_offered': False, 'workspace_id': LIBRARY})
         self.assertEqual([(site['key'], site['available'], site['current']) for site in context['sites']],
-                         [('tapas', True, True), ('webtoon', True, False), ('tappytoon', True, False)])
+                         [('tapas', True, True)])
         # Only a site that works can be chosen.
         later = dataclasses.replace(sites.named('webtoon'), key='later', available=False)
         with patch.object(sites, 'SITES', sites.SITES + (later,)):
             self.assertIsNone(sites.find('later')); self.assertIsNone(sites.find('nowhere'))
-            self.assertIs(sites.find('tapas'), sites.DEFAULT); self.assertIs(sites.find('webtoon'), sites.named('webtoon'))
+            self.assertIs(sites.find('tapas'), sites.DEFAULT); self.assertIsNone(sites.find('webtoon'))
 
     def test_a_refresh_reads_what_it_is_asked_for_and_a_failed_count_leaves_the_rest_standing(self):
         reading = self.actions.poll(network=False, cloud=False)

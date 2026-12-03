@@ -375,7 +375,9 @@ class Runtime:
 
     def __init__(self, project_root, theme=None, site=None, noted=True):
         self.project_root = project_root
-        self.site = site if site is not None and site.available else sites.DEFAULT
+        if site is not None and not site.available:
+            raise ArchiveError(f'Saving from {site.name} is no longer supported.')
+        self.site = site or sites.DEFAULT
         self.noted = noted
         self.registry = self.session = self.state = self.signin = None
         self.root = self.folder = None

@@ -290,8 +290,8 @@ class BrowserAdapterTests(unittest.TestCase):
                          (FAST_INTERVAL, FAST_METADATA_INTERVAL))
 
     def test_wrong_site_missing_capability_and_manual_capture_never_start_a_desktop_browser(self):
-        android_session.mark_signed_in(self.session, site=sites.find('webtoon'), compatibility_state=True)
-        with self.assertRaises(AuthenticationError):
+        (self.session / 'site').write_text('webtoon')
+        with self.assertRaises(ArchiveError):
             AndroidTapasBrowserAdapter(self.session, self.factory).__enter__()
         self.assertFalse(self.factory.opens)
         android_session.mark_signed_in(self.session, compatibility_state=True)

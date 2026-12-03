@@ -45,29 +45,35 @@ class SiteProfileTests(unittest.TestCase):
 
     def test_tapas_session_keeps_only_its_own_cookies_and_sends_none_to_a_cdn(self):
         state = storage_state([cookie('session', '.tapas.io'), cookie('old', '.webtoons.com')])
+        self.assertEqual([item['name'] for item in state['cookies']], ['session'])
+        state['cookies'].append(cookie('old', '.webtoons.com'))
         store_session(state, self.session)
+        self.assertEqual((self.session / 'site').read_text(), 'tapas')
         self.assertIs(sites.of_session(self.session), sites.DEFAULT)
         self.assertEqual([item['name'] for item in load_session(self.session)['cookies']], ['session'])
         client = Client([Response(), Response()])
-        transport = Transport(state['cookies'], client=client)
+        transport = Transport([*state['cookies'], cookie('unrelated', 'other.tapas.io')], client=client)
         transport.get('https://tapas.io/x')
         transport.get('https://us-a.tapas.io/a.png')
         self.assertEqual([headers.get('Cookie') for _, headers in client.calls], ['session=PRIVATE_session', None])
         for key in ('webtoon', 'tappytoon'):
             with self.assertRaises(ArchiveError):
                 Transport(client=client, site=sites.named(key))
+        for url in ('https://eviltapas.io/file', 'http://tapas.io/file'):
+            with self.assertRaises(ArchiveError):
+                transport.get(url)
         self.assertEqual(len(client.calls), 2)
 
 
 class SiteAccessTests(unittest.TestCase):
-    def test_every_sites_free_and_unlocked_episodes_queue_with_unlocked_first_and_nothing_else_does(self):
+    def test_retired_access_marks_remain_readable_and_are_never_download_candidates(self):
         with tempfile.TemporaryDirectory() as directory, Inventory(Path(directory) / 'Library') as inventory:
             inventory.observe('7', 'Series', [
                 {'id': '71', 'title': 'Free', 'order': 1, 'access_state': 'webtoon_free'},
                 {'id': '72', 'title': 'Bought', 'order': 2, 'access_state': 'webtoon_unlocked'},
                 {'id': '73', 'title': 'Locked', 'order': 3, 'access_state': 'unavailable_or_unverified'}], 'fixture')
-            self.assertEqual([row['id'] for row in inventory.pending()], ['72', '71'])
-            self.assertEqual([row['id'] for row in inventory.pending(free_only=True)], ['71'])
+            self.assertEqual(inventory.pending(), [])
+            self.assertEqual(inventory.pending(free_only=True), [])
             with self.assertRaises(MetadataError):
                 inventory.observe('7', 'Series', [{'id': '74', 'title': 'Rented', 'order': 4, 'access_state': 'webtoon_rented'}], 'fixture')
 

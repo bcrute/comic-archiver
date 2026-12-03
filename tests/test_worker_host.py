@@ -171,15 +171,15 @@ class WorkerLifecycleTests(unittest.TestCase):
                 stopped = worker_host.request_stop(self.session, wait_seconds=15)
                 self.assertFalse(stopped['running'], stopped)
 
-    def test_two_sites_run_at_once_and_stopping_one_leaves_the_other_running(self):
+    def test_two_libraries_run_at_once_and_stopping_one_leaves_the_other_running(self):
         started = worker_host.start_in_process(self.session, self.library,
             _cookie_header, _set_cookies, self.root / 'net.json')
         self.assertTrue(started['running'], started)
-        other = self.root / 'Webtoon'
+        other = self.root / 'second-library'
         other_library = other / 'Library'
         other_library.mkdir(parents=True)
         other_session = other / '.comic-session'
-        android_session.mark_signed_in(other_session, site=sites.named('webtoon'))
+        android_session.mark_signed_in(other_session, site=sites.DEFAULT)
         (other / 'net.json').write_text('{"connection":"cellular","metered":true}')
         self.addCleanup(worker_host.request_stop, other_session, wait_seconds=15)
         second = worker_host.start_in_process(other_session, other_library,

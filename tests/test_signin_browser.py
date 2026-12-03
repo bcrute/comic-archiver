@@ -19,4 +19,4 @@ class SignInBrowserTests(unittest.TestCase):
         self.assertTrue(result['ok'])
         self.assertEqual(result['providers'], {
             site: {'fresh_guest_login_logout': True, 'identity_requests': 3}
-            for site in ('tapas', 'webtoon', 'tappytoon')})
+            for site in ('tapas',)})
