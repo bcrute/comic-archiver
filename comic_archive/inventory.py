@@ -839,7 +839,7 @@ class Inventory:
                          e.series_id,e.episode_order,e.id
             ''',(now,now,now))]
         else:
-            query = "SELECT * FROM episodes WHERE status IN ('queued','failed') AND access_state IN " + sites.sql_list(sites.DOWNLOAD_ACCESS)
+            query = "SELECT * FROM episodes WHERE status IN ('queued','failed') AND access_state NOT IN " + sites.sql_list(sites.ACCESS - sites.DOWNLOAD_ACCESS)
             query += ' AND ' + clause(self.db, 'episodes') + scope
         # Bulk preservation saves existing unlocks first. The independent
         # free-only daily policy above still prioritizes recent free changes.

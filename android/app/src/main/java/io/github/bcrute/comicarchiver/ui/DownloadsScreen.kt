@@ -104,7 +104,7 @@ fun DownloadsScreen(
                     Text(say("library.view_saved_files"))
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (state.cards.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = onGoAll, enabled = state.startAllEnabled,
                     modifier = Modifier.testTag("start-all")) { Text(say("downloads.start_all")) }
                 if (state.pauseAllVisible) OutlinedButton(onClick = onPauseAll,

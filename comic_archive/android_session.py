@@ -54,6 +54,8 @@ def mark_signed_in(directory: Path, site=sites.DEFAULT, compatibility_state=Fals
     session (background.start) accept the folder; it holds no cookie data because none is
     ever copied out of the store.
     """
+    if not isinstance(site, sites.Site) or sites.find(site.key) != site:
+        raise ArchiveError('Choose a supported sign-in site.')
     _guard(directory)
     for name in ('site.tmp', 'site', 'android.tmp', MARKER, 'state.tmp', 'state.json'):
         if (directory / name).is_symlink():

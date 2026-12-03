@@ -535,7 +535,7 @@ class RenderedScreensTest {
     @Test fun pendingListPreferenceDisablesBothWaysToStart() {
         controller.state.value = controller.state.value.copy(settingsBusy = true)
         show()
-        compose.onNodeWithTag("start-all").assertIsNotEnabled()
+        compose.onNodeWithTag("start-all").assertDoesNotExist()
         compose.onNodeWithTag("card-action-tapas").assertIsNotEnabled()
         compose.onNodeWithTag("card-types-tapas").assertIsNotEnabled()
         assertEquals(0, controller.goCalls)
@@ -546,7 +546,7 @@ class RenderedScreensTest {
         show()
         compose.onNodeWithTag("card-action-tapas").assertIsNotEnabled()
         compose.onNodeWithTag("card-types-tapas").assertIsNotEnabled()
-        compose.onNodeWithTag("start-all").assertIsNotEnabled()
+        compose.onNodeWithTag("start-all").assertDoesNotExist()
         assertEquals(0, controller.goCalls)
     }
 

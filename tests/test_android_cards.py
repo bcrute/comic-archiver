@@ -111,7 +111,8 @@ class AndroidCardTests(unittest.TestCase):
         self.registry.account = {'configured': True, 'status': 'stopped', 'speed': 'slow', 'download_types': {'bought': True}}
         self.worker = {'running': False}
         self.assertEqual(parts(), ('Paused', 'go', 'Continue', True, True, True, 'slow', True, 'Download: Paid series'))
-        self.registry.account = {'configured': True, 'status': 'finished', 'speed': 'slow', 'download_types': 'x'}
+        self.registry.account = {'configured': True, 'status': 'finished', 'speed': 'slow', 'download_types': 'x',
+                                 'purchase_history': {'status': 'checked'}}
         self.assertEqual(parts(), ('Done', 'go', 'Start', True, True, True, 'slow', True, 'Download: Unavailable'))
         self.assertEqual(self.card()['tone'], 'success')
 

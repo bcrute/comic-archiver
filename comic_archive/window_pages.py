@@ -947,13 +947,14 @@ class Dashboard:
         if columns == self.columns and not force:
             return
         self.columns = columns
+        columns = min(columns, max(1, len(self.cards)))
         narrow = columns < 3
         line = self.library_actions if narrow else self.library_top
         for index, button in enumerate((self.go_all, self.pause_all)):
             if button.parentWidget() is not None:
                 button.parentWidget().layout().removeWidget(button)
             line.layout().insertWidget(index if narrow else line.layout().count(), button)
-        self.library_actions.setVisible(narrow)
+        self.library_actions.setVisible(narrow and len(self.cards) > 1)
         cards = [card.widget for card in self.cards.values()]
         for card in (self.library_card, *cards):
             self.grid.removeWidget(card)
@@ -1025,8 +1026,9 @@ class Dashboard:
             button.setIcon(icon(self.kit.q, symbol, ink, 18, 6))
             button.setIconSize(self.kit.q.QtCore.QSize(24, 18))
         self.updated.setText(everything['updated'])
+        set_visible(self.go_all, len(self.cards) > 1)
         set_enabled(self.go_all, everything['go_all'])
-        set_visible(self.pause_all, everything['pause_all'])
+        set_visible(self.pause_all, len(self.cards) > 1 and everything['pause_all'])
         self._sites(sites)
         for key, card in self.cards.items():
             card.show(*views.get(key, (None, None)))

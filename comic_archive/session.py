@@ -102,6 +102,8 @@ def save_session(context, directory: Path):
 
 def store_session(state, directory: Path, site=sites.DEFAULT):
     """Write a browser storage state privately, however it was collected, with the site it belongs to."""
+    if not site.available:
+        raise ArchiveError(f'Sign-in for {site.name} is no longer supported.')
     if any(p.is_symlink() for p in (directory, *directory.parents)):
         raise ArchiveError("Refusing a symlink in the session directory.")
     archive_paths.directory(directory)  # Never in the place of a library folder that moved.

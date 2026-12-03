@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from comic_archive import android_session, network_android, shared, sites
+from comic_archive import android_session, network_android, sites
 from test_app_bridge import app_bridge
 
 

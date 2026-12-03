@@ -36,3 +36,15 @@ class NativeReaderTests(unittest.TestCase):
             store.headerFor.assert_not_called()
         with self.assertRaises(ArchiveError):
             worker_host.android_adapter_factory(lambda url: '', site_key='unknown')
+
+    def test_signed_in_probe_checks_the_tapas_account_bound_to_the_library(self):
+        from unittest.mock import patch
+        from comic_archive.errors import AuthenticationError
+        adapter = Mock()
+        adapter.account_identity.return_value = 'test-account'
+        check = Mock(side_effect=AuthenticationError('Different account'))
+        with patch('comic_archive.android_readers.reader', return_value=adapter):
+            answer = signed_in_probe('tapas', Mock(), account_check=check)
+        self.assertEqual(answer, {'signed_in': False, 'verified': False, 'reason': 'account_mismatch'})
+        check.assert_called_once_with('test-account')
+        adapter.transport.close.assert_called_once()

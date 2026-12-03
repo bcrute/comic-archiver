@@ -342,7 +342,8 @@ class BridgeLifecycleTests(unittest.TestCase):
             site = sites.named(key)
             root = sites.folder(self.root, site)
             session = root / ".comic-session"
-            android_session.mark_signed_in(session, site=site)
+            android_session.mark_signed_in(session)
+            (session / 'site').write_text(key)  # Marker written by an older version.
             (root / "net.json").write_text('{"connection":"wifi","metered":false}')
             with self.subTest(key=key), patch("comic_archive.android_readers.signed_in_probe",
                                              return_value=verified) as probe:
@@ -711,6 +712,27 @@ class BridgeLifecycleTests(unittest.TestCase):
                                                      "options": {"kind": "episodes", "folder": "Exported series"}})
             self.assertFalse(refused["ok"])
             self.assertEqual(refused["code"], "bad_request")
+
+    def test_retired_libraries_can_export_original_files_without_opening_a_source(self):
+        self._export_library()
+        for key, folder in (('webtoon', 'Webtoon'), ('tappytoon', 'Tappytoon')):
+            root = self.root / folder
+            root.mkdir()
+            source = self.root / 'Library'
+            source.rename(root / 'Library')
+            for path in (root / 'Library').glob('*/*.json'):
+                data = json.loads(path.read_text())
+                if 'source' in data:
+                    data['source'] = key
+                    path.write_text(json.dumps(data))
+            files = self.call('export_manifest', {'root': str(root), 'inventory': True})
+            self.assertTrue(files['ok'], files)
+            paths = [row[0] for row in files['result']['files']]
+            result = self.call('export_manifest', {'root': str(root), 'paths': paths})
+            self.assertTrue(result['ok'], result)
+            self.assertEqual({row['kind'] for row in result['result']['entries']}, {'CBZ', 'EPUB'})
+            self.assertFalse((root / '.comic-session').exists())
+            (root / 'Library').rename(source)
 
     def test_export_manifest_digests_the_originals_and_skips_tar_zst(self):
         self._export_library()

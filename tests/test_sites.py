@@ -13,6 +13,7 @@ from comic_archive.session import load_session, store_session
 from comic_archive.transport import Transport
 from comic_archive.window_signin import storage_state
 
+
 def cookie(name, domain):
     return {'name': name, 'value': 'PRIVATE_' + name, 'domain': domain, 'path': '/', 'expires': -1,
             'httpOnly': True, 'secure': True, 'sameSite': 'Lax'}
@@ -39,6 +40,8 @@ class SiteProfileTests(unittest.TestCase):
                     sites.of_session(self.session)
                 with self.assertRaises(ArchiveError):
                     worker.reader(sites.named(key))
+                with self.assertRaises(ArchiveError):
+                    store_session({'cookies': [], 'origins': []}, self.session, sites.named(key))
                 self.assertEqual(marker.read_text(), key)
         self.assertEqual([row['key'] for row in sites.choices()], ['tapas'])
         self.assertIs(worker.reader(sites.DEFAULT), TapasAdapter)
@@ -63,6 +66,22 @@ class SiteProfileTests(unittest.TestCase):
             with self.assertRaises(ArchiveError):
                 transport.get(url)
         self.assertEqual(len(client.calls), 2)
+
+
+    def test_tapas_cookie_updates_and_keys_stay_on_the_account_host(self):
+        import httpx
+        headers = httpx.Headers([
+            ('Set-Cookie', 'old=; Domain=tapas.io; Max-Age=0'),
+            ('Set-Cookie', 'fresh=ok; Domain=tapas.io; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT'),
+            ('Set-Cookie', 'other=unsafe; Domain=com'),
+        ])
+        client = Client([Response(headers=headers)])
+        transport = Transport([cookie('old', 'tapas.io')], client=client)
+        transport.get('https://tapas.io/fixture', take_cookies=True)
+        self.assertEqual(transport.cookies, (('tapas.io', 'fresh=ok'),))
+        with self.assertRaises(ArchiveError):
+            transport.get('https://cdn.tapas.io/file', authorization='test-key')
+        self.assertEqual(len(client.calls), 1)
 
 
 class SiteAccessTests(unittest.TestCase):
