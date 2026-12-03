@@ -170,6 +170,14 @@ class Inventory:
                                     "WHERE status='unsupported' AND error_code='novel_manifest_incomplete' "
                                     "AND access_state IN ('tapas_free','tapas_unlocked','tapas_limited','tapas_readable') "
                                     "AND id IN (SELECT episode_id FROM novel_failures WHERE reason='unsupported_tag' AND tag='a')")
+                # Older hidden-content holds lack the detail that identifies the hidden element.
+                if self.db.execute("INSERT OR IGNORE INTO settings VALUES ('tapas_hidden_context_recheck','1')").rowcount:
+                    self.db.execute("""UPDATE episodes SET status='queued', error_code=NULL, attempts=0
+                        WHERE status='unsupported' AND error_code='novel_manifest_incomplete'
+                        AND access_state IN ('tapas_free','tapas_unlocked','tapas_limited','tapas_readable')
+                        AND id IN (SELECT f.episode_id FROM novel_failures f
+                            LEFT JOIN novel_failure_context c ON c.episode_id=f.episode_id AND c.recorded_at=f.recorded_at
+                            WHERE f.reason='hidden_content' AND c.episode_id IS NULL)""")
                 # Older footer heuristics rejected complete image streams. Old
                 # untyped failures cannot identify the affected images: give
                 # exhausted accessible failures one new bounded cycle, once.

@@ -244,6 +244,35 @@ class NovelTests(unittest.TestCase):
         records = site_records('Tapas', Path(self.work.name) / 'session', self.root)
         self.assertIn('episode 81: reason=unsupported_tag tag=a context=anchor_fragment', records)
 
+    def test_old_hidden_chapter_gets_one_selected_retry_to_collect_its_missing_context(self):
+        from comic_archive import comic_selection
+        from comic_archive.support_log import site_records
+        self.seed()
+        with Inventory(self.root) as inv:
+            inv.mark('81', 'unsupported', 'novel_manifest_incomplete', novel_failure={'reason': 'hidden_content'})
+            inv.mark('82', 'unsupported', 'novel_manifest_incomplete', novel_failure={
+                'reason': 'hidden_content', 'tag': 'span', 'context': 'child_display'})
+            comic_selection.change_episode(inv.db, False, '42', '81')
+            with inv.db:
+                inv.db.execute("DELETE FROM settings WHERE key='tapas_hidden_context_recheck'")
+
+        with Inventory(self.root) as inv:
+            self.assertEqual(list(inv.pending()), [])
+            comic_selection.change_episode(inv.db, True, '42', '81')
+            self.assertEqual([row['id'] for row in inv.pending()], ['81'])
+
+        def read_chapter(url):
+            NovelHTML('81').feed(HTML.replace('<strong>', '<strong hidden>'))
+
+        self.adapter.capture_automatic = Mock(side_effect=read_chapter)
+        result = archive_discovered(self.adapter, self.root)
+        self.assertEqual(result['unsupported_episode_ids'], ['81'])
+        self.assertEqual(result['archived_episode_ids'], [])
+        archive_discovered(self.adapter, self.root)
+        self.adapter.capture_automatic.assert_called_once_with(self.adapter.episode_url('81'))
+        records = site_records('Tapas', Path(self.work.name) / 'session', self.root)
+        self.assertIn('episode 81: reason=hidden_content tag=strong context=child_hidden_attribute', records)
+
     def seed(self, legacy=False):
         with Inventory(self.root) as inventory:
             inventory.observe('42', 'Novel', [

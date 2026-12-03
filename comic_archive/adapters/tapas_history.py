@@ -130,7 +130,10 @@ def read_page(raw, index):
     parser.close()
     if parser.stack or parser.row is not None:
         raise invalid('row_incomplete', 'History rows have an incomplete structure.')
-    empty = not body.strip() and not pagination['has_next']
+    # Older responses omit transactions. When supplied, the rows must also
+    # confirm that a blank final page contains no purchases.
+    transactions = data.get('transactions', [])
+    empty = not body.strip() and not pagination['has_next'] and transactions == []
     result = {'authenticated': True, 'scope_verified': True, 'page_identity': f'index:{index}',
               'record_ids': [], 'links': [], 'unresolved_rows': 0,
               'next_cursor': {'contract': 'tapas-transactions-index-v1', 'index': index + 1} if pagination['has_next'] else None,
@@ -153,7 +156,6 @@ def read_page(raw, index):
     result['links'] = sorted(links)
     # Identical visible rows can represent separate purchases. Only a complete
     # set of server transaction IDs can identify the same transactions.
-    transactions = data.get('transactions')
     if isinstance(transactions, list) and len(transactions) == len(parser.rows) and transactions:
         ids = [row.get('id') if isinstance(row, dict) else None for row in transactions]
         if all(type(key) is int and key > 0 for key in ids) and len(set(ids)) == len(ids):

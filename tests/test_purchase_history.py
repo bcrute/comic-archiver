@@ -437,6 +437,20 @@ class PurchasePageTests(unittest.TestCase):
                 self.assertEqual(page['empty_verified'], empty)
                 self.assertEqual(page['record_ids'], [])
 
+    def test_blank_final_page_with_reported_transactions_stays_partial_until_readable(self):
+        data = self.answer['data']
+        data.update(body=' ', transactions=[{'id': 51}], pagination={'index': 0, 'has_next': False})
+        self.adapter.purchase_series_identity = Mock(return_value={'source_series_id': '2', 'title': 'Older'})
+        with tempfile.TemporaryDirectory() as folder, Inventory(Path(folder) / 'Library') as inventory:
+            inventory.bind_account('synthetic-account')
+            result = purchase_history.reconcile(self.adapter, inventory, 'round', lambda: None)
+            self.assertEqual((result['status'], result['pages']), ('partial', 0))
+            data['body'] = self.body
+            result = purchase_history.reconcile(self.adapter, inventory, 'round', lambda: None)
+            self.assertEqual((result['status'], result['series_added']), ('checked', 1))
+        data.update(body='', transactions=[])
+        self.assertTrue(self.adapter.purchase_history_page()['empty_verified'])
+
     def test_ink_purchases_are_not_unresolved_content_and_episode_only_rows_are_candidates(self):
         self.answer['data']['body'] = ('<div class="tr"><span>Purchased Ink</span></div>'
                                      '<div class="tr"><a href="/episode/99#reader">Unlocked episode</a></div>'
