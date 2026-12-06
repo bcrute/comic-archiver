@@ -210,10 +210,10 @@ def _history_owed(session, library, round_id):
 
 
 def _root(session, library, *, require_queue=True):
-    from .state_paths import SESSION_NAME
+    from .state_paths import SESSION_NAME, session_library
     session = Path(session).absolute()
     library = Path(library).absolute()
-    if (session.name != SESSION_NAME or library.name != 'Library' or session.parent != library.parent
+    if (session.name != SESSION_NAME or library.name != 'Library' or session_library(session) != library
             or any(p.is_symlink() for path in (session, library) for p in (path, *path.parents))):
         raise ArchiveError('Run downloads from the project containing Library and .comic-session.')
     root = session / 'worker'

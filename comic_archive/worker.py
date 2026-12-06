@@ -247,6 +247,7 @@ def run_worker(session, preferred="firefox", headless=False, interval=1.0, adapt
                fast_session_factory=None):
     from .locking import LibraryLock
     from .archive_paths import kept
+    from .state_paths import session_library
     # Nothing is made, read or removed through a folder that leads somewhere else.
     if any(linked(Path(session)/name) for name in ('','worker','worker/requests','worker/responses')):
         raise ArchiveError('A folder the worker reads its tasks from is a link; the worker does not start.')
@@ -256,10 +257,11 @@ def run_worker(session, preferred="firefox", headless=False, interval=1.0, adapt
     session_identity = queue_directory_identity(session)
     with open_queue(session, session_identity) as queue:
         root, root_identity = queue.directory('worker')
-    # The site's folder holds the library and this queue; if it moves, the worker stops rather than make it again.
-    with kept(session.parent), _runtime_lock(LibraryLock(root/'.runtime')):
+    library = session_library(session)
+    # If the library's site folder goes away, the worker stops rather than make it again.
+    with kept(library.parent), _runtime_lock(LibraryLock(root/'.runtime')):
         return _run_worker(session, preferred, headless, interval, adapter_factory, fast_session_factory,
-                           identities={session: session_identity, root: root_identity})
+                           library=library, identities={session: session_identity, root: root_identity})
 
 
 @contextmanager
@@ -317,7 +319,7 @@ def controller_ticks():
 
 
 def _run_worker(session, preferred="firefox", headless=False, interval=1.0, adapter_factory=None,
-                fast_session_factory=None, *, identities):
+                fast_session_factory=None, *, library, identities):
     root = session / "worker"
     for folder, identity in identities.items():
         if queue_directory_identity(folder) != identity:
@@ -330,14 +332,13 @@ def _run_worker(session, preferred="firefox", headless=False, interval=1.0, adap
         pending = queues.enter_context(open_queue(requests, request_identity, private=True))
         results = queues.enter_context(open_queue(responses, response_identity, private=True))
         return _serve_worker(session, preferred, headless, interval, adapter_factory, fast_session_factory,
-                             identities, control, pending, results)
+                             library, identities, control, pending, results)
 
 
 def _serve_worker(session, preferred, headless, interval, adapter_factory, fast_session_factory,
-                  identities, control, pending, results):
-    place = session.parent
-    # Several workers can share one process without sharing a current directory.
-    library = place / 'Library'
+                  library, identities, control, pending, results):
+    place = library.parent
+    portable_place = queue_directory_identity(place) if session.parent != place else None
     worker_id = secrets.token_hex(16)
     worker_fields = {"worker_version": WORKER_VERSION, "worker_id": worker_id,
                      "headless": headless, "pid": os.getpid()}
@@ -357,7 +358,8 @@ def _serve_worker(session, preferred, headless, interval, adapter_factory, fast_
             queue_changed = True
         else:
             try:
-                queue_changed = any(queue_directory_identity(folder) != identity for folder, identity in identities.items())
+                queue_changed = ((portable_place is not None and queue_directory_identity(place) != portable_place)
+                                 or any(queue_directory_identity(folder) != identity for folder, identity in identities.items()))
             except (OSError, ArchiveError):
                 queue_changed = True
             if queue_changed:

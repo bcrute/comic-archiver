@@ -136,7 +136,10 @@ def _shared(store):
 def settings(root):
     """The library's name in the cloud and the connections it uses: the shared ones, unless it keeps its own."""
     from .shared import cloud_folder
+    from .windows_privacy import portable_volume
     root = safe_root(root)
+    if portable_volume(root.parent) is not None:
+        return None
     own, store = _own(root), cloud_folder(root)
     value = own if store is None or own is None else own | {'targets': _shared(store)}
     return value and value | {'targets': {name: t for name, t in value['targets'].items() if name in PROVIDERS}}
@@ -445,6 +448,9 @@ def configure_target(root, provider, *, remote=None, config=None):
     if provider not in PROVIDERS:
         raise ArchiveError('Choose a supported cloud provider.')
     root = safe_root(root)
+    from .windows_privacy import portable_volume, PrivateStorageError, MESSAGE
+    if portable_volume(root.parent) is not None:
+        raise PrivateStorageError(MESSAGE)
     remote = provider if remote is None else remote
     if not isinstance(remote, str) or not REMOTE.fullmatch(remote):
         raise ArchiveError('Cloud connection name is invalid.')

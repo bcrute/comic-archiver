@@ -2378,8 +2378,8 @@
  {
   "id": "the app's private folders beside the library are left visible",
   "source": "comic_archive/state_paths.py",
-  "old": "    osdep.hide(path)\n",
-  "new": "",
+  "old": "    windows_privacy.folder(path)\n    osdep.hide(path)\n",
+  "new": "    windows_privacy.folder(path)\n",
   "test_file": "test_app_runtime.py",
   "test": "test_the_apps_private_folders_beside_and_inside_the_library_are_hidden"
  },
@@ -2394,8 +2394,8 @@
  {
   "id": "runtime-site-not-linked",
   "source": "comic_archive/app_runtime.py",
-  "old": "                share(place, private_folder(root, 'shared'))\n",
-  "new": "                pass\n",
+  "old": "                    share(place, private_folder(root, 'shared'))\n",
+  "new": "                    pass\n",
   "test_file": "test_app_runtime.py",
   "test": "test_every_sites_library_is_linked_to_the_shared_settings_of_the_library_folder_as_it_is_opened"
  },
@@ -4794,8 +4794,8 @@
  {
   "id": "unsupported-episodes-left-out-of-saved-log",
   "source": "comic_archive/inventory.py",
-  "old": "FROM episodes WHERE status IN ('queued','failed','downloading','unsupported')",
-  "new": "FROM episodes WHERE status IN ('queued','failed','downloading')",
+  "old": "WHERE status IN ('queued','failed','downloading','unsupported')",
+  "new": "WHERE status IN ('queued','failed','downloading')",
   "test_file": "test_support_log.py",
   "test": "test_a_sites_records_list_its_episodes_not_saved_by_number_its_steps_and_its_downloaders_log"
  },
@@ -6426,8 +6426,8 @@
  {
   "id": "episode-failure-not-counted",
   "source": "comic_archive/jobs.py",
-  "old": "attempted=code == \"job_failed\")",
-  "new": "attempted=False)",
+  "old": "attempted=code == \"job_failed\",",
+  "new": "attempted=False,",
   "test_file": "test_jobs.py",
   "test": "test_an_episode_that_keeps_failing_is_tried_after_the_others_and_then_held"
  },
@@ -8434,8 +8434,8 @@
  {
   "id": "worker-library-beside-session",
   "source": "comic_archive/worker.py",
-  "old": "    library = place / 'Library'\n",
-  "new": "    library = Path('Library')\n",
+  "old": "    library = session_library(session)\n",
+  "new": "    library = Path('Library').absolute()\n",
   "test_file": "test_worker.py",
   "test": "test_a_worker_saves_to_the_library_beside_its_session_wherever_the_process_runs_from"
  },

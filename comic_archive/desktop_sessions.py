@@ -92,7 +92,8 @@ def open_session(directory, site, workspace_id, library_root):
     if osdep.WINDOWS:
         # The user may mount the library drive at a junction. Resolve only that
         # root; keep checking every app-owned entry below it for redirection.
-        directory = library_root.resolve(strict=True) / directory.relative_to(library_root)
+        if directory.is_relative_to(library_root):
+            directory = library_root.resolve(strict=True) / directory.relative_to(library_root)
     _plain(directory)
     if (directory / 'site').exists() and sites.of_session(directory) != site:
         raise ArchiveError('The library sign-in belongs to another site.')

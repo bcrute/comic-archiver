@@ -350,7 +350,8 @@ class TapasAdapter:
         self.headless = headless
         self.interval = interval
         from ..network import NetworkGuard
-        self.network_guard = NetworkGuard(Path(session).absolute().parent / 'Library')
+        from ..state_paths import session_library
+        self.network_guard = NetworkGuard(session_library(session))
 
     def __enter__(self):
         state = state_file(self.session)

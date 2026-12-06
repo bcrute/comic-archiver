@@ -59,6 +59,9 @@ def _linked(library):
     is never read, written or cleared on its word: until the app links the library again where it is now,
     the library counts as not linked and keeps its own settings.
     """
+    from .windows_privacy import portable_volume
+    if portable_volume(Path(library).parent) is not None:
+        return None
     value = _read(library)
     return value if value is not None and Path(value['folder']) in beside(library) else None
 

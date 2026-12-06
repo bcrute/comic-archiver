@@ -130,6 +130,65 @@ class PrivacyTests(unittest.TestCase):
                 api['dacl'].assert_not_called()
                 api['close'].assert_called_once_with(123)
 
+    def test_portable_volume_only_recognizes_fat_filesystems_without_acls(self):
+        for filesystem, flags, expected in (('exFAT', 0, 123), ('FAT32', 0, 123),
+                                            ('NTFS', 8, None), ('other', 0, None)):
+            with self.subTest(filesystem=filesystem):
+                api = self.native_api()
+
+                def volume(handle, name, size, serial, maximum, capabilities, fs, fs_size):
+                    fs.value = filesystem
+                    ctypes.cast(serial, ctypes.POINTER(privacy.DWORD)).contents.value = 123
+                    ctypes.cast(capabilities, ctypes.POINTER(privacy.DWORD)).contents.value = flags
+                    return 1
+
+                api['volume'].side_effect = volume
+                with patch.object(privacy, '_api', return_value=api), patch.object(privacy, 'WINDOWS', True):
+                    self.assertEqual(privacy.portable_volume(self.root), expected)
+                api['close'].assert_called_once_with(123)
+
+    def test_removable_library_opens_with_a_protected_worker_bound_to_its_archive_folder(self):
+        from comic_archive import app_runtime, cloud, desktop_sessions, download_control, state_paths
+        from comic_archive.adapters.tapas import TapasAdapter
+        from comic_archive.local_library import LOCAL_OWNER, LocalWorkspaceRegistry
+        from comic_archive.models import ArchiveError
+
+        removable = self.root / 'removable'; removable.mkdir()
+        app_data = self.root / 'app-data'
+        volume = 123
+
+        def filesystem(path):
+            return volume if path == removable or removable in path.parents else None
+
+        with patch.object(privacy, 'WINDOWS', True), patch.object(privacy, 'portable_volume', side_effect=filesystem), \
+                patch.object(privacy, 'folder') as protect, patch.object(app_runtime, 'state_location', return_value=app_data), \
+                patch.object(state_paths, 'state_location', return_value=app_data), \
+                patch.object(desktop_sessions, 'state_location', return_value=app_data):
+            runtime = app_runtime.Runtime(removable)
+            root, place, session = runtime._place(runtime.site)
+            registry = LocalWorkspaceRegistry(place)
+            workspace = registry.resolve(LOCAL_OWNER, registry.workspace_id)
+            state = desktop_sessions.open_session(session, runtime.site, registry.workspace_id, root)
+            store_session({'cookies': [], 'origins': []}, workspace.session)
+
+            self.assertEqual(workspace.library, removable / 'Tapas' / 'Library')
+            self.assertEqual(workspace.session, session)
+            self.assertEqual(state_paths.session_library(session), workspace.library)
+            self.assertTrue(session.is_relative_to(app_data))
+            self.assertTrue(state.is_relative_to(app_data))
+            self.assertTrue(state.is_file())
+            self.assertTrue((session.parent / '.comic-web' / 'registry.key').is_file())
+            self.assertEqual(TapasAdapter(session).network_guard.root, workspace.library)
+            self.assertEqual(download_control._root(session, workspace.library, require_queue=False), session / 'worker')
+            self.assertIsNone(cloud.settings(workspace.library))
+            self.assertFalse((place / '.comic-session').exists())
+            self.assertNotIn(removable, [call.args[0] for call in protect.call_args_list])
+            self.assertTrue(all(call.args[0].is_relative_to(app_data) for call in protect.call_args_list))
+            volume = 456  # Another drive mounted at the same location may not inherit the first drive's queue.
+            self.assertNotEqual(state_paths.session_path(place), session)
+            with self.assertRaises(ArchiveError):
+                state_paths.session_library(session)
+
     def test_reparse_point_hard_link_wrong_type_and_null_dacl_are_refused(self):
         for settings in ({'attributes': 0x400}, {'links': 2}, {'attributes': 0x10}, {'dacl': False}):
             with self.subTest(settings=settings):

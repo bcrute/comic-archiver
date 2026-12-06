@@ -72,8 +72,9 @@ class TapasHTTPAdapter:
         if transport is None:
             state = load_session(session)
             from ..network import NetworkGuard
+            from ..state_paths import session_library
             transport = Transport(state["cookies"], interval=interval,
-                                  network_guard=NetworkGuard(Path(session).absolute().parent / 'Library'))
+                                  network_guard=NetworkGuard(session_library(session)))
         self.transport = transport
         self.episode_info = None
         self.stage = "session"

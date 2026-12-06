@@ -106,12 +106,12 @@ def prepare(root):
     from .background import status
     from .errors import LibraryBusy
     from .locking import LibraryLock
-    from .state_paths import leads_elsewhere, private_folder
+    from .state_paths import leads_elsewhere, layout_folder
     from .storage import safe_root
     root = safe_root(root)
     if leads_elsewhere(root) is not None:
         raise LayoutError('Provider folders must not be junctions before they can be arranged.')
-    shared = private_folder(root, 'shared')
+    shared = layout_folder(root)
     pending, marker = shared / PENDING, shared / MARKER
     with LibraryLock(shared / 'site-layout'):
         try:

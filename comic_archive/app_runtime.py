@@ -407,7 +407,11 @@ class Runtime:
                 # Made here, not later by the library, so that Windows hides them from the start.
                 session = private_folder(place, 'session')
                 private_folder(place, 'web')
-                share(place, private_folder(root, 'shared'))
+                if session.parent == place:
+                    share(place, private_folder(root, 'shared'))
+                else:
+                    from .state_paths import bind_session
+                    bind_session(session, place)
                 return root, place, session
         except (LibraryBusy, site_layout.LayoutError, PrivateStorageError):
             raise

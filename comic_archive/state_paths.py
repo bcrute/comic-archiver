@@ -1,4 +1,5 @@
 """Where the app keeps its private state beside a library."""
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -35,15 +36,34 @@ def queue_entry_identity(entry):
     return entry.st_dev, entry.st_ino
 
 
+def _portable_state(root):
+    volume = windows_privacy.portable_volume(root)
+    if volume is None:
+        return None
+    location = os.fsencode(os.path.normcase(str(root)))
+    key = hashlib.sha256(str(volume).encode('ascii') + b':' + location).hexdigest()
+    path = safe_root(state_location() / 'workspaces' / key)
+    if any(osdep.junction(part) for part in (path, *path.parents)):
+        raise ArchiveError('Private workspace storage must not be redirected.')
+    return path
+
+
 def private_path(root, kind):
     if kind not in {'session', 'web', 'shared'}:
         raise ArchiveError('Unknown private app storage.')
-    return safe_root(Path(root) / ('.comic-' + kind))
+    root = safe_root(root)
+    state = _portable_state(root) if kind != 'shared' else None
+    return safe_root((state or root) / ('.comic-' + kind))
 
 
 def private_folder(root, kind):
     """The private folder, made if it is not there yet, and hidden from the file manager as on Linux."""
     path = private_path(root, kind)
+    if path.parent != safe_root(root):
+        workspaces = path.parent.parent
+        workspaces.mkdir(mode=0o700, parents=True, exist_ok=True)
+        windows_privacy.folder(workspaces)
+        path.parent.mkdir(mode=0o700, exist_ok=True)
     path.mkdir(mode=0o700, exist_ok=True)
     windows_privacy.folder(path)
     osdep.hide(path)
@@ -52,6 +72,43 @@ def private_folder(root, kind):
 
 def session_path(root):
     return private_path(root, 'session')
+
+
+def bind_session(session, place):
+    """Record the archive location in the detached, already protected worker workspace."""
+    if session.parent != place:
+        from .archive import atomic_json
+        atomic_json(session / 'library.json', str(place / 'Library'))
+
+
+def session_library(session):
+    """Resolve the library of a worker, including one with its queue in private app storage."""
+    session = Path(session).absolute()
+    if not windows_privacy.WINDOWS or session.parent.parent != state_location() / 'workspaces':
+        return session.parent / 'Library'
+    from .osdep import read_text
+    import json
+    binding = session / 'library.json'
+    try:
+        windows_privacy.folder(session.parent)
+        if binding.stat().st_size > 32768:
+            raise ValueError
+        library = Path(json.loads(read_text(binding)))
+        if not library.is_absolute() or library.name != 'Library' or session_path(library.parent) != session:
+            raise ValueError
+        return library
+    except (OSError, ValueError, TypeError):
+        raise ArchiveError('The removable library is unavailable. Reopen it with the drive connected.') from None
+
+
+def layout_folder(root):
+    """The provider layout journal travels with the archive files on removable volumes."""
+    if windows_privacy.portable_volume(root) is None:
+        return private_folder(root, 'shared')
+    path = private_path(root, 'shared')
+    path.mkdir(mode=0o700, exist_ok=True)
+    osdep.hide(path)
+    return path
 
 
 def leads_elsewhere(root):

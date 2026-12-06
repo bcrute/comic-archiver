@@ -85,8 +85,12 @@ class Actions:
         """What the window shows around the library: the sites, the site's own folder and the folder chosen for
         every site."""
         runtime, registry = self._registry()
+        cloud_offered = cloud_runtime.offered()
+        if cloud_offered:
+            workspace = registry.resolve(LOCAL_OWNER, registry.workspace_id)
+            cloud_offered = workspace.session.parent == workspace.root
         return {'sites': sites.choices(runtime.site), 'library_folder': str(runtime.folder), 'library_root': str(runtime.root),
-                'cloud_offered': cloud_runtime.offered(), 'workspace_id': registry.workspace_id}
+                'cloud_offered': cloud_offered, 'workspace_id': registry.workspace_id}
 
     def support_records(self):
         """(this site's part of a log saved for support, its library folder to be left out of that file)."""

@@ -109,6 +109,28 @@ def _refuse(reason):
     raise PrivateStorageError(MESSAGE)
 
 
+def portable_volume(path):
+    """The serial of an ordinary FAT or exFAT volume that cannot store Windows ACLs."""
+    if not WINDOWS or not Path(path).is_dir():
+        return None
+    from .osdep import extended_path
+
+    api = _api()
+    handle = api['open'](str(extended_path(Path(path).absolute())), 0x80, 7, None, 3, 0x02000000, None)
+    if handle in (None, HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        serial, flags = DWORD(), DWORD()
+        filesystem = ctypes.create_unicode_buffer(32)
+        _check(api['volume'](handle, None, 0, ctypes.byref(serial), None,
+                             ctypes.byref(flags), filesystem, len(filesystem)))
+        if not flags.value & 0x8 and filesystem.value.casefold() in {'fat', 'fat32', 'exfat'}:
+            return serial.value
+        return None
+    finally:
+        api['close'](handle)
+
+
 @contextmanager
 def pin_publication_directory(path):
     """Hold a plain Windows directory open without sharing write or delete access."""
