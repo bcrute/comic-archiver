@@ -141,6 +141,9 @@ class Inventory:
                         episode_id TEXT PRIMARY KEY, reason TEXT, tag TEXT, recorded_at TEXT NOT NULL);
                     CREATE TABLE IF NOT EXISTS novel_failure_context (
                         episode_id TEXT PRIMARY KEY, recorded_at TEXT NOT NULL, context TEXT NOT NULL);
+                    CREATE TABLE IF NOT EXISTS download_failures (
+                        episode_id TEXT PRIMARY KEY, recorded_at TEXT NOT NULL, exception_class TEXT NOT NULL,
+                        module TEXT, line INTEGER, os_error INTEGER);
                 """)
                 if not self.db.execute("SELECT 1 FROM settings WHERE key='download_paid_series_seeded'").fetchone():
                     from .download_selection import remember_paid_series
@@ -424,7 +427,8 @@ class Inventory:
         except (ValueError, KeyError, TypeError, AttributeError):
             raise MetadataError("Discovery report has an unsupported schema.") from None
 
-    def mark(self, key, status, error=None, path=None, attempted=False, *, novel_failure=None, asset_failure=None):
+    def mark(self, key, status, error=None, path=None, attempted=False, *, novel_failure=None, asset_failure=None,
+             download_failure=None):
         """Record an episode's state. True when an image failure was its last try and it was set aside instead."""
         relative = path.relative_to(self.root).as_posix() if path is not None else None
         signature = file_signature(path) if path is not None and path.is_file() and status == "archived" else None
@@ -451,6 +455,14 @@ class Inventory:
                                  int(getattr(asset_failure, 'last_page_left', False))))
         elif status not in {'queued','failed','downloading'}:
             self.db.execute('DELETE FROM asset_deferrals WHERE episode_id=?', (key,))
+        failure = asset_failure if set_aside else download_failure
+        if failure is not None:
+            from .support_log import failure_location
+            self.db.execute(
+                'INSERT OR REPLACE INTO download_failures VALUES (?, ?, ?, ?, ?, ?)',
+                (key, timestamp(), *failure_location(failure)))
+        elif status == 'archived' or status == 'failed' and error == 'job_failed':
+            self.db.execute('DELETE FROM download_failures WHERE episode_id=?', (key,))
         if novel_failure is not None and status == 'unsupported' and error == 'novel_manifest_incomplete':
             recorded = timestamp()
             self.db.execute('INSERT INTO novel_failures VALUES (?, ?, ?, ?) '
@@ -994,9 +1006,15 @@ class Inventory:
 
     def unsaved(self, limit):
         """Episodes not saved that the account can read, for support: numbers, codes and tries, never titles."""
-        return [dict(row) for row in self.db.execute("""SELECT series_id,id,status,error_code,attempts,access_state,observed_at
-            FROM episodes WHERE status IN ('queued','failed','downloading','unsupported')
-            ORDER BY status,error_code,series_id,episode_order,id LIMIT ?""", (limit,))]
+        details, join = '', ''
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='download_failures'").fetchone():
+            details = ', f.recorded_at, f.exception_class, f.module, f.line, f.os_error'
+            join = (" LEFT JOIN download_failures f ON f.episode_id=e.id "
+                    "AND e.status='failed' AND e.error_code='job_failed'")
+        return [dict(row) for row in self.db.execute(
+            "SELECT series_id,id,status,error_code,attempts,access_state,observed_at" + details +
+            " FROM episodes e" + join + " WHERE status IN ('queued','failed','downloading','unsupported')"
+            " ORDER BY status,error_code,series_id,episode_order,id LIMIT ?", (limit,))]
 
     def novel_failures(self, limit):
         fields = 'NULL AS reason, NULL AS tag, NULL AS recorded_at, NULL AS context'

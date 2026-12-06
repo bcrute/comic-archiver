@@ -39,6 +39,8 @@ SHORTENED = '(shortened: the start of this part is left out)'
 CODE = re.compile(r'[a-z][a-z0-9_]{0,47}')
 NUMBER = re.compile(r'[0-9A-Za-z_.-]{1,64}')  # A site's own id for a series or an episode.
 MOMENT = re.compile(r'[0-9T:.+Z-]{1,40}')
+EXCEPTION_CLASS = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,63}')
+MODULE = re.compile(r'[A-Za-z0-9_]{1,64}\.py')
 # Routine browser and per-page messages omitted from support excerpts.
 NOISE = re.compile(r'handshake failed; returned -1|QVulkanInstance: Failed to initialize Vulkan'
                    r'|Fontconfig error: Cannot load default config file')
@@ -74,6 +76,15 @@ def describe(error):
     """Class and code location only: exception text can hold cookies, paths or URLs."""
     where = ' < '.join(f'{Path(frame.filename).name}:{frame.lineno}' for frame in reversed(_frames(error.__traceback__)[-4:]))
     return type(error).__name__ + (' at ' + where if where else '')
+
+
+def failure_location(error):
+    """Keep the exception class, innermost source location and OS code without exception text."""
+    frames = _frames(error.__traceback__)
+    module = Path(frames[-1].filename).name if frames else None
+    line = frames[-1].lineno if frames else None
+    os_error = (getattr(error, 'winerror', None) or error.errno) if isinstance(error, OSError) else None
+    return (type(error).__name__, module, line, os_error if type(os_error) is int else None)
 
 
 def unexpected(kind, tb):
@@ -334,9 +345,18 @@ def _unsaved(library):
     from .inventory import Inventory
     with Inventory(library, read_only=True) as inventory:
         rows = inventory.unsaved(UNSAVED + 1)
-    lines = [f"series {_plain(row['series_id'], NUMBER)} episode {_plain(row['id'], NUMBER)}: {_word(row['status'])} "
-             f"{_word(row['error_code'])}, tries {row['attempts']}, access {_word(row['access_state'])}, "
-             f"checked {_plain(row['observed_at'], MOMENT)}" for row in rows[:UNSAVED]]
+    lines = []
+    for row in rows[:UNSAVED]:
+        line = (f"series {_plain(row['series_id'], NUMBER)} episode {_plain(row['id'], NUMBER)}: {_word(row['status'])} "
+                f"{_word(row['error_code'])}, tries {row['attempts']}, access {_word(row['access_state'])}, "
+                f"checked {_plain(row['observed_at'], MOMENT)}")
+        if row.get('recorded_at'):
+            line += f", failed at {_plain(row['recorded_at'], MOMENT)}, error={_plain(row['exception_class'], EXCEPTION_CLASS)}"
+            if row['module'] and type(row['line']) is int and 0 < row['line'] < 1_000_000:
+                line += f" location={_plain(row['module'], MODULE)}:{row['line']}"
+            if type(row['os_error']) is int and 0 < row['os_error'] < 2**32:
+                line += f" os_error={row['os_error']}"
+        lines.append(line)
     return (lines or ['None']) + ([f'(only the first {UNSAVED} are listed)'] if len(rows) > UNSAVED else [])
 
 

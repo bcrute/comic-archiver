@@ -139,6 +139,21 @@ class SupportLogTests(unittest.TestCase):
         self.assertIn('episodes not saved', records)
         self.assertIn('last steps', records)
 
+    def test_episode_failure_survives_worker_log_rotation_without_exception_text(self):
+        workspace = self.site()
+        with Inventory(workspace.library) as inv:
+            try:
+                raise OSError(28, 'PRIVATE download error', 'PRIVATE path')
+            except OSError as error:
+                inv.mark('81', 'failed', 'job_failed', attempted=True, download_failure=error)
+        text = support_log.site_records('Tapas', workspace.session, workspace.library)
+        self.assertRegex(text, r'episode 81: failed job_failed, tries 1, .* failed at [^,]+, '
+                               r'error=OSError location=test_support_log\.py:[0-9]+ os_error=28')
+        self.assertNotIn('PRIVATE', text)
+        with Inventory(workspace.library) as inv:
+            inv.mark('81', 'archived')
+        self.assertNotIn('error=OSError', support_log.site_records('Tapas', workspace.session, workspace.library))
+
     def test_image_failures_survive_rotation_and_only_export_known_fields(self):
         workspace = self.site()
         with Inventory(workspace.library) as inv:

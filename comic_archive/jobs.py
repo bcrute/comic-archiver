@@ -541,7 +541,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                                     log.info('episode saving stopped: episode=%s series=%s error=%s reason=same_failure_in_a_row count=%s',
                                              key, series_key, type(error).__name__, len(failure_streak))
                                     raise
-                            inventory.mark(key, 'failed', 'job_failed', attempted=True)
+                            inventory.mark(key, 'failed', 'job_failed', attempted=True, download_failure=error)
                             # A try used up is something the step did: its few tries are not waited between.
                             summary['failed_episode_ids'].append(key)
                             if current['attempts'] + 1 >= MAX_FAILED_ATTEMPTS:
@@ -661,7 +661,8 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                 # Only a failure of the episode's own counts: a start that Pause, a limit, an outage or a refusal
                 # cut short says nothing against the episode.
                 inventory.mark(current["id"], "queued" if code == "interrupted" else "failed", code,
-                               attempted=code == "job_failed")
+                               attempted=code == "job_failed",
+                               download_failure=error if code == 'job_failed' else None)
                 print(f"Episode {current['id']} of series {current['series_id']}: {code}.", flush=True)
             print(f'This step stopped: {describe(error)}.', flush=True)
             checkpoint("interrupted" if isinstance(error, KeyboardInterrupt) else "paused")
