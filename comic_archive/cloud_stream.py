@@ -1,4 +1,5 @@
 """Bounded B2 uploads while assembling one recoverable episode."""
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -105,6 +106,10 @@ class PipeUpload:
             try:
                 size = os.write(self.process.stdin.fileno(), remaining[:65536])
             except BlockingIOError:
+                size = 0
+            except OSError as error:
+                # rclone exited before this write (EINVAL on Windows): the checks at the top of the loop say why.
+                if error.errno not in (errno.EPIPE, errno.EINVAL): raise
                 size = 0
             if not size:
                 # Windows cannot wait for room in a pipe, so the write is tried again shortly.

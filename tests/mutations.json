@@ -12454,5 +12454,77 @@
   "new": "if False:",
   "test_file": "test_android_site_readers.py",
   "test": "test_signed_in_probe_checks_the_tapas_account_bound_to_the_library"
+ },
+ {
+  "id": "cloud-network-failure-held",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "if exit_code == 1 and re.search(NETWORK, text.strip().rpartition('\\n')[2]):",
+  "new": "if False:",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_network_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-network-failure-whole-log",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "re.search(NETWORK, text.strip().rpartition('\\n')[2])",
+  "new": "re.search(NETWORK, text)",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_network_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-network-failure-any-exit",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "if exit_code == 1 and re.search(NETWORK",
+  "new": "if re.search(NETWORK",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_network_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-network-failure-before-reasons",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "    reasons = (\n",
+  "new": "    reasons = (\n        ('cloud_connection', r'i/o timeout'),\n",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_network_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-network-failure-refused-waited",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "r'|network is unreachable|",
+  "new": "r'|network is unreachable|connection refused|no such host|",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_network_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-stream-broken-pipe-unknown",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "if error.errno not in (errno.EPIPE, errno.EINVAL): raise",
+  "new": "raise",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_pipe_rclone_closed_mid_write_reports_why_rclone_stopped"
+ },
+ {
+  "id": "cloud-stream-einval-ignored",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "(errno.EPIPE, errno.EINVAL)",
+  "new": "(errno.EPIPE,)",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_pipe_rclone_closed_mid_write_reports_why_rclone_stopped"
+ },
+ {
+  "id": "cloud-stream-any-oserror-taken",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "if error.errno not in (errno.EPIPE, errno.EINVAL): raise",
+  "new": "pass",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_pipe_rclone_closed_mid_write_reports_why_rclone_stopped"
+ },
+ {
+  "id": "cloud-network-reset-anywhere",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "r'|(?:\\btcp\\b|https?://).*(?:connection reset|broken pipe|unexpected eof)')",
+  "new": "r'|connection reset|broken pipe|unexpected eof')",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_network_failures_wait_and_retry_instead_of_holding_the_download"
  }
 ]
