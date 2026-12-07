@@ -1,5 +1,7 @@
 from contextlib import closing
+import errno
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -79,6 +81,38 @@ class StreamingTransfer(FakeTransfer):
 
 
 class CloudStreamTests(unittest.TestCase):
+    def test_a_pipe_rclone_closed_mid_write_reports_why_rclone_stopped(self):
+        def upload():
+            pipe = object.__new__(PipeUpload)
+            pipe.error, pipe.transfer = None, Mock()
+            pipe.logs = [io.BytesIO(), io.BytesIO(b'Failed to rcat: read tcp 1.2.3.4:443: i/o timeout\n')]
+            pipe.process = Mock(returncode=1)
+            # Still running when checked, gone by the write.
+            pipe.process.poll.side_effect = [None, 1]
+            pipe.process.stdin.fileno.return_value = 99
+            return pipe
+
+        def write(pipe, failure):
+            with patch('comic_archive.cloud_stream.select.select', return_value=([], [object()], [])), \
+                    patch('comic_archive.cloud_stream.os.write', side_effect=failure):
+                pipe.write(b'episode bytes')
+
+        # Windows says EINVAL where other systems say EPIPE.
+        for failure in (BrokenPipeError(errno.EPIPE, 'PRIVATE'), OSError(errno.EINVAL, 'PRIVATE')):
+            with self.subTest(failure=type(failure).__name__), self.assertRaises(CloudTransferError) as caught:
+                write(upload(), failure)
+            self.assertEqual(safe_code(caught.exception), 'cloud_connection')
+        # The network policy that stopped rclone is reported, not the exit it caused.
+        pipe, held = upload(), NetworkPolicyHold('PRIVATE')
+        def stopped_by_policy(*args):
+            pipe.error = held
+            raise BrokenPipeError(errno.EPIPE, 'PRIVATE')
+        with self.assertRaises(NetworkPolicyHold):
+            write(pipe, stopped_by_policy)
+        # Other write failures still raise.
+        with self.assertRaises(PermissionError):
+            write(upload(), PermissionError(errno.EACCES, 'PRIVATE'))
+
     def test_stream_smoke_failure_cleans_recorded_files_and_keeps_original(self):
         original = next(self.root.glob('*/*.cbz')); before = original.read_bytes()
         with patch.object(StreamingTransfer, 'upload_bytes', side_effect=CloudTransferError('cloud_connection')):

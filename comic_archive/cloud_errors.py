@@ -62,5 +62,15 @@ def transfer_failure(stderr, exit_code):
     for code, pattern in reasons:
         if re.search(pattern, text):
             return CloudTransferError(code)
+    # rclone exits 1 when its own timeouts or retries run out, so wait that out like exit 5. Only the last line,
+    # the error rclone stopped on, counts. Refused connections and unknown hosts stay held: a bad proxy gives them.
+    if exit_code == 1 and re.search(NETWORK, text.strip().rpartition('\n')[2]):
+        return CloudTransferError('cloud_connection')
     return CloudTransferError('cloud_connection' if exit_code == 5 else
                               'cloud_transfer_limit' if exit_code in (8, 10) else 'cloud_unknown')
+
+
+# Resets, broken pipes and EOFs count only on a named connection: a damaged config also gives 'unexpected EOF'.
+NETWORK = (r'i/o timeout|context deadline exceeded|tls handshake timeout|timeout awaiting response headers'
+           r'|network is unreachable|\b(?:service_unavailable|request_timeout)\b'
+           r'|(?:\btcp\b|https?://).*(?:connection reset|broken pipe|unexpected eof)')

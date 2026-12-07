@@ -43,6 +43,40 @@ class CloudErrorTests(unittest.TestCase):
         # An ambiguous "quota" message does not distinguish storage from API limits.
         self.assertEqual(safe_code(transfer_failure(io.BytesIO(b'quota exceeded PRIVATE'), 7)), 'cloud_unknown')
 
+    def test_network_failures_wait_and_retry_instead_of_holding_the_download(self):
+        for reason in (
+                'Failed to copy: Post "https://pod-000-1234-05.backblaze.com/b2api/v2/b2_upload_file": read tcp 10.0.0.2:52044->1.2.3.4:443: i/o timeout',
+                'Failed to copy: context deadline exceeded',
+                'Failed to copy: read tcp 10.0.0.2:52044->1.2.3.4:443: read: connection reset by peer',
+                'Failed to copy: write tcp 10.0.0.2:52044->1.2.3.4:443: write: broken pipe',
+                'Failed to copy: Post "https://pod-000-1234-05.backblaze.com/b2api/v2/b2_upload_file": unexpected EOF',
+                'Failed to copy: net/http: TLS handshake timeout',
+                'Failed to copy: net/http: timeout awaiting response headers',
+                'Failed to copy: dial tcp 1.2.3.4:443: connect: network is unreachable',
+                'Failed to copy: service_unavailable (503 c001_v0001234_t0042 is too busy)',
+                'Failed to copy: request_timeout (408 PRIVATE)'):
+            with self.subTest(reason=reason):
+                error = transfer_failure(io.BytesIO(('PRIVATE_PATH\n' + reason + '\n').encode()), 1)
+                self.assertEqual(safe_code(error), 'cloud_connection')
+                self.assertNotIn('PRIVATE', str(error))
+        retried = b'Attempt 1/2: low level retry 1/2: i/o timeout\n'
+        # A failure the person must fix wins over an earlier retried timeout.
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(retried + b'Failed to copy: storage_cap_exceeded'), 1)),
+                         'cloud_cap')
+        # Only the last line counts.
+        unknown = retried + b'Failed to copy: bad_request (400 PRIVATE)\n'
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(unknown), 1)), 'cloud_unknown')
+        # A bad proxy, name server or config file stays held.
+        for reason in (b'Failed to copy: proxyconnect tcp: dial tcp 127.0.0.1:8080: connect: connection refused',
+                       b'Failed to copy: dial tcp: lookup api.backblazeb2.com: no such host',
+                       b'Failed to load config file "PRIVATE/connection.conf": unexpected EOF'):
+            self.assertEqual(safe_code(transfer_failure(io.BytesIO(reason), 1)), 'cloud_unknown')
+        # Other exit codes keep their meaning.
+        for exit_code, code in ((7, 'cloud_unknown'), (8, 'cloud_transfer_limit')):
+            with self.subTest(exit_code=exit_code):
+                stopped = io.BytesIO(b'Failed to copy: i/o timeout')
+                self.assertEqual(safe_code(transfer_failure(stopped, exit_code)), code)
+
     def test_exit_codes_are_temporary_or_transfer_limits_without_claiming_cloud_quota(self):
         for exit_code, code in ((5,'cloud_connection'), (8,'cloud_transfer_limit'), (10,'cloud_transfer_limit'),
                                 (1,'cloud_unknown'), (6,'cloud_unknown'), (7,'cloud_unknown'), (9,'cloud_unknown')):
