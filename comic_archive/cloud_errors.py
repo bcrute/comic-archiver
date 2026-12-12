@@ -47,6 +47,9 @@ def transfer_failure(stderr, exit_code):
     B2's documented error codes are recognized, along with the wording other providers
     used before only B2 was offered; other backend failures remain unknown. These are repair hints, not a provider-health test.
     Rclone exit 5 is temporary, and 8/10 are local transfer/duration limits.
+    Rclone also logs errors from attempts it went on to retry, so the error it stopped on decides first: with
+    --log-level ERROR and --stats 0 that is the last line. Earlier lines count only when it names no reason and
+    rclone did not call the failure temporary.
     """
     end = stderr.seek(0, 2)
     stderr.seek(max(0, end - 65536))
@@ -59,6 +62,12 @@ def transfer_failure(stderr, exit_code):
         ('cloud_login_required', r'\b(?:autherror|invalid_grant|invalid_token|invalid_access_token|expired_access_token|bad_auth_token|expired_auth_token)\b|invalid access token|incorrect login credentials'),
         ('cloud_permission', r'\binsufficientfilepermissions\b|\b(?:missing_scope|no_write_permission)\b'),
     )
+    last = text.strip().rpartition('\n')[2]
+    for code, pattern in reasons:
+        if re.search(pattern, last):
+            return CloudTransferError(code)
+    if exit_code == 5:
+        return CloudTransferError('cloud_connection')
     for code, pattern in reasons:
         if re.search(pattern, text):
             return CloudTransferError(code)
