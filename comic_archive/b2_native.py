@@ -523,6 +523,10 @@ class NativeB2Stream:
             _fail()
         self.finished = True
 
+    def cancel(self):
+        # Asked to stop, the native upload closes as it did before: its next write or finish refuses.
+        self.close()
+
     def close(self):
         if self.closed:
             return

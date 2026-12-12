@@ -12454,5 +12454,69 @@
   "new": "if False:",
   "test_file": "test_android_site_readers.py",
   "test": "test_signed_in_probe_checks_the_tapas_account_bound_to_the_library"
+ },
+ {
+  "id": "cloud-errors-last-line-ignored",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "    for code, pattern in reasons:\n        if re.search(pattern, last):",
+  "new": "    for code, pattern in ():\n        if re.search(pattern, last):",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_the_error_rclone_stopped_on_decides_over_errors_it_retried"
+ },
+ {
+  "id": "cloud-errors-last-line-whole-log",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "re.search(pattern, last)",
+  "new": "re.search(pattern, text)",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_the_error_rclone_stopped_on_decides_over_errors_it_retried"
+ },
+ {
+  "id": "cloud-errors-temporary-overridden",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "    if exit_code == 5:\n",
+  "new": "    if False:\n",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_the_error_rclone_stopped_on_decides_over_errors_it_retried"
+ },
+ {
+  "id": "cloud-stream-cancel-unreported",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "        self.cancelled = True\n        self.stop.set()",
+  "new": "        self.stop.set()",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_canceled_upload_reports_the_cancel_and_leaves_its_pipes_to_the_writer"
+ },
+ {
+  "id": "cloud-stream-write-failure-reason-lost",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "                self._stopped()\n                raise\n",
+  "new": "                raise\n",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_canceled_upload_reports_the_cancel_and_leaves_its_pipes_to_the_writer"
+ },
+ {
+  "id": "cloud-stream-exit-before-hold",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "                # The watcher sets its hold before it stops rclone, so this second look sees it.\n                self._stopped()\n",
+  "new": "",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_network_hold_wins_over_the_exit_it_caused"
+ },
+ {
+  "id": "cloud-stream-finish-exit-before-hold",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "            self._stopped()\n            if code:",
+  "new": "            if code:",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_network_hold_wins_over_the_exit_it_caused"
+ },
+ {
+  "id": "cloud-stream-controller-closes-pipe",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "if self.pipe is not None: self.pipe.cancel()",
+  "new": "if self.pipe is not None: self.pipe.close()",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_closing_a_stream_cancels_its_upload_and_the_assembly_thread_closes_it"
  }
 ]

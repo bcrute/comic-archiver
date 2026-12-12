@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 from dataclasses import replace
@@ -32,12 +33,14 @@ from test_storage import photo
 class RecordingPipe:
     def __init__(self, owner, destination):
         self.owner, self.destination = owner, destination
-        self.data = bytearray(); self.closed = False
+        self.data = bytearray(); self.closed = False; self.cancelled = False
     def write(self, data):
         self.data.extend(data); self.owner.started.set()
     def finish(self): self.close()
+    def cancel(self): self.cancelled = True
     def close(self):
         if self.closed: return
+        self.closer = threading.current_thread().name
         self.owner.files[(self.owner.provider,self.destination)] = bytes(self.data)
         self.closed = True
 
@@ -336,6 +339,74 @@ class CloudStreamTests(unittest.TestCase):
             self.assertEqual(safe_code(caught.exception),'cloud_connection')
             self.assertIsNotNone(pipe.process.poll())
         finally: pipe.close()
+
+    def test_a_canceled_upload_reports_the_cancel_and_leaves_its_pipes_to_the_writer(self):
+        transfer = self.fixture('rclone-unread','import time\ntime.sleep(60)\n')
+        pipe = PipeUpload(transfer,'own/episode.cbz')
+        failure = []
+        def write():
+            try: pipe.write(b'x'*(1<<22))
+            except BaseException as error: failure.append(error)
+        writer = threading.Thread(target=write); writer.start()
+        try:
+            time.sleep(.5)
+            pipe.cancel()
+            writer.join(timeout=30)
+            self.assertFalse(writer.is_alive())
+            # The cancel is why it stopped, not the exit the cancel caused.
+            self.assertNotIsInstance(failure[0], CloudTransferError)
+            self.assertIn('canceled', str(failure[0]))
+            self.assertIsNotNone(pipe.process.poll())
+            # The writer still owns the pipes: canceling closed none of them.
+            self.assertFalse(pipe.process.stdin.closed or any(log.closed for log in pipe.logs))
+            with self.assertRaises(ArchiveError) as caught: pipe.finish()
+            self.assertNotIsInstance(caught.exception, CloudTransferError)
+        finally: pipe.close()
+        self.assertTrue(pipe.process.stdin.closed and all(log.closed for log in pipe.logs))
+        pipe.close(); pipe.cancel()  # Both can be asked again.
+        # A write that fails because the cancel stopped rclone just then reports the cancel; other failures stay.
+        for cancel, expected in ((True, ArchiveError), (False, PermissionError)):
+            pipe = PipeUpload(transfer,'own/episode.cbz')
+            def failed(*args):
+                if cancel: pipe.cancel()
+                raise (BrokenPipeError if cancel else PermissionError)('PRIVATE')
+            try:
+                with patch('comic_archive.cloud_stream.os.write', side_effect=failed), \
+                        patch('comic_archive.cloud_stream.select.select', return_value=([], [object()], [])):
+                    with self.assertRaises(expected) as caught: pipe.write(b'episode bytes')
+                self.assertNotIsInstance(caught.exception, BrokenPipeError)
+            finally: pipe.close()
+
+    def test_a_network_hold_wins_over_the_exit_it_caused(self):
+        transfer = self.fixture('rclone-timeout','import sys\nsys.stdin.buffer.read()\n'
+            'sys.stderr.write("Failed to rcat: i/o timeout\\n")\nsys.exit(1)\n')
+        hold = NetworkPolicyHold('held')
+        pipe = PipeUpload(transfer,'own/episode.cbz')
+        def stopped_by_watcher(process, guard, timeout):
+            process.wait(timeout=30); pipe.error = hold
+            return process.returncode
+        try:
+            pipe.write(b'episode bytes')
+            with patch('comic_archive.cloud_stream.wait_process', side_effect=stopped_by_watcher):
+                with self.assertRaises(NetworkPolicyHold): pipe.finish()
+        finally: pipe.close()
+        transfer = self.fixture('rclone-gone','import sys\nsys.exit(1)\n')
+        pipe = PipeUpload(transfer,'own/episode.cbz')
+        def check():
+            # The hold lands between the writer's first look and its finding that rclone has gone.
+            if threading.current_thread() is threading.main_thread(): pipe.error = hold
+        try:
+            pipe.process.wait(timeout=30)
+            transfer.guard.check.side_effect = check
+            with self.assertRaises(NetworkPolicyHold): pipe.write(b'episode bytes')
+        finally: pipe.close()
+
+    def test_closing_a_stream_cancels_its_upload_and_the_assembly_thread_closes_it(self):
+        with closing(PublicationStore(self.root)) as store:
+            _, stream = self.stream_for(store,self.episode)
+            stream.close()
+        self.assertTrue(stream.pipe.cancelled)
+        self.assertEqual(stream.pipe.closer,'cloud-episode')
 
     def stream_for(self, store, episode):
         folder = store.series_folder(self.series)
