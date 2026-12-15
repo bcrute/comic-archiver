@@ -120,6 +120,19 @@ class SupportLogTests(unittest.TestCase):
         self.assertNotIn('Private', text)
         self.assertNotIn('episode 82', text)
 
+    def test_phase_times_survive_log_rotation_and_only_export_known_counters(self):
+        from comic_archive.audit import finish_download
+        workspace = self.site()
+        with Inventory(workspace.library) as inv:
+            inv.finish_run(inv.start_run(), 'finished', {'phase_ms': {
+                'saved_files': 63000, 'history': 1200, 'PRIVATE': 44, 'saving': 'PRIVATE', 'series': -1}})
+        finish_download(workspace.library)
+        text = support_log.site_records('Tapas', workspace.session, workspace.library)
+        self.assertIn('history=1200 saved_files=63000', text)
+        self.assertIn('final check saved_files=', text)
+        self.assertNotIn('PRIVATE', text)
+        self.assertNotIn('series=-1', text)
+
     def test_the_export_keeps_the_recent_worker_error_and_skips_page_progress(self):
         workspace = self.site()
         worker = workspace.session / 'worker'

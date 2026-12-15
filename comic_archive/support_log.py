@@ -29,7 +29,7 @@ CRASH_NAME = 'crash.log'
 CRASH_BYTES = 64 * 1024
 # Support attachments quote a recent excerpt from each local log.
 APP_LOG_BYTES = 24 * 1024
-DOWNLOADER_BYTES = 24 * 1024
+DOWNLOADER_BYTES = 32 * 1024
 EXPORTED_CRASH_BYTES = 8 * 1024
 UNSAVED = 40
 NOVEL_FAILURES = 15
@@ -522,6 +522,38 @@ def _image_failures(library):
     return lines
 
 
+def _phase_timings(library):
+    """Use bounded, allowlisted counters from receipts, independent of text log rotation."""
+    from .inventory import Inventory
+    if not (library / '.archive-state/inventory.sqlite3').is_file():
+        return []
+    lines = []
+    phases = ('setup', 'authentication', 'index', 'lists', 'history', 'series',
+              'saved_files', 'queue', 'saving', 'verification', 'checkpoint')
+    with Inventory(library, read_only=True) as inventory:
+        last = inventory.db.execute("SELECT value FROM settings WHERE key='last_file_check'").fetchone()
+        if last:
+            data = json.loads(last[0])
+            if isinstance(data, dict):
+                keys = ('saved_files', 'completion', 'content_checks', 'repairable_files')
+                details = [f'{key}={data[key]}' for key in keys
+                           if type(data.get(key)) is int and 0 <= data[key] < 10**12]
+                lines.append(f"{_plain(data.get('checked_at'), MOMENT)} final check " + ' '.join(details))
+        for finished, raw in inventory.db.execute(
+                "SELECT finished_at,summary FROM runs WHERE finished_at IS NOT NULL ORDER BY rowid DESC LIMIT ?", (STEPS,)):
+            try:
+                batch = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+            values = batch.get('phase_ms') if isinstance(batch, dict) else None
+            if isinstance(values, dict):
+                fields = [f'{key}={values[key]}' for key in phases
+                          if type(values.get(key)) is int and 0 <= values[key] < 10**12]
+                if fields:
+                    lines.append(f"{_plain(finished, MOMENT)} " + ' '.join(fields))
+    return lines
+
+
 def _history_failure(library):
     from .inventory import Inventory
     from .purchase_history import support_diagnostic
@@ -561,6 +593,9 @@ def site_records(name, session, library):
     images = _part(_image_failures, library)
     if images:
         sections.extend(['', f'=== {name}: recent image failures, newest batch first', *images])
+    timings = _part(_phase_timings, library)
+    if timings:
+        sections.extend(['', f'=== {name}: phase times in ms, newest batch first', *timings])
     discovery = _part(_account_lists, session, record)
     if name.casefold() == 'tapas':
         discovery.extend(_part(_history_failure, library))

@@ -1535,6 +1535,21 @@ class DashboardTests(PagesCase):
             folder = Path(destination); folder.mkdir(parents=True, exist_ok=True)
             self.assertTrue(self.card.widget.grab().save(str(folder / 'local-verification.png')))
 
+    def test_saved_file_check_shows_elapsed_time(self):
+        self.window.resize(800, 1000)
+        self.open()
+        state = self.pages.state
+        state.account.update(status='running', phase='verify')
+        state.status.update(progress=dict(status='running', phase='verify', audit_stage='folders',
+                                          audit_elapsed_seconds=65))
+        self.pages.render()
+        settle()
+        self.assertEqual(self.fields()['Status'], 'Checking saved files · 1m 5s')
+        if folder := os.environ.get('COMIC_LAYOUT_ARTIFACTS'):
+            from pathlib import Path
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            self.assertTrue(self.card.widget.grab().save(str(Path(folder) / 'saved-files.png')))
+
     def test_large_purchase_history_shows_progress_on_the_card_and_help_in_details(self):
         self.window.resize(800, 1000)
         self.open()

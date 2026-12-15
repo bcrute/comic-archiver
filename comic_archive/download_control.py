@@ -526,6 +526,12 @@ def _settle(db, value, task, response, session):
         if not isinstance(result, dict) or 'status' in result:
             _failed(value, 'task_result_invalid')
             return
+        # Only the ordinary file queue can take on newly missing files. A dedicated
+        # history retry must never expand its scope. A second failed check holds.
+        repair = (not value['history_retry'] and value['audit'] is None
+                  and result.get('completion_check_passed') is False
+                  and result.get('inventory_index_problem_count') == 0
+                  and type(result.get('repairable_files')) is int and result['repairable_files'] > 0)
         value['history_retry'] = None
         value['audit'] = {key: result[key] for key in AUDIT_KEYS if type(result.get(key)) is int and result[key] >= 0}
         LOG.info('download: the check counted ' + ', '.join(f'{key} {n}' for key, n in sorted(value['audit'].items())))
@@ -539,6 +545,9 @@ def _settle(db, value, task, response, session):
         if (inventory_check or legacy_check) and all(
                 type(result.get(key)) is int and result[key] == (cannot if key == MISSING else 0) for key in keys):
             value.update(stage='finished', status='finished', code=None, wait_until=None)
+        elif repair:
+            LOG.info('download: retrying missing saved files once, count=%d', result['repairable_files'])
+            value.update(stage='archive', episodes_waiting=result['repairable_files'])
         else:
             _hold(value, 'archive_incomplete')
         return

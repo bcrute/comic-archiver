@@ -9842,7 +9842,7 @@
  {
   "id": "comic-upgrade-worker-not-replaced",
   "source": "comic_archive/worker.py",
-  "old": "WORKER_VERSION = 88",
+  "old": "WORKER_VERSION = 89",
   "new": "WORKER_VERSION = 82",
   "test_file": "test_app_runtime.py",
   "test": "test_a_running_054_worker_is_replaced_before_it_can_ignore_comic_choices"
@@ -12534,5 +12534,53 @@
   "new": "if self.pipe is not None: self.pipe.close()",
   "test_file": "test_cloud_stream.py",
   "test": "test_closing_a_stream_cancels_its_upload_and_the_assembly_thread_closes_it"
+ },
+ {
+  "id": "discovery-repeats-library-walk",
+  "source": "comic_archive/jobs.py",
+  "old": "                if _scan_only:\n                    summary",
+  "new": "                if _scan_only:\n                    inventory.reconcile()\n                    summary",
+  "test_file": "test_inventory_reconcile.py",
+  "test": "test_discovery_file_operations_do_not_grow_with_the_archive"
+ },
+ {
+  "id": "worker-rescans-each-file-batch",
+  "source": "comic_archive/jobs.py",
+  "old": "                if not checked:\n                    budget.enter_phase",
+  "new": "                if True:\n                    budget.enter_phase",
+  "test_file": "test_inventory_reconcile.py",
+  "test": "test_worker_walks_once_for_file_batches_and_recovers_missing_files_at_completion"
+ },
+ {
+  "id": "skip-final-file-check",
+  "source": "comic_archive/audit.py",
+  "old": "verified = inventory.reconcile(progress=progress)",
+  "new": "verified = 0",
+  "test_file": "test_inventory_reconcile.py",
+  "test": "test_final_check_recovers_a_rename_and_flags_changed_content"
+ },
+ {
+  "id": "retry-missing-files-forever",
+  "source": "comic_archive/download_control.py",
+  "old": "repair = (not value['history_retry'] and value['audit'] is None",
+  "new": "repair = (not value['history_retry']",
+  "test_file": "test_download_control.py",
+  "test": "test_only_one_automatic_repair_pass_after_final_file_check"
+ },
+ {
+  "id": "ignore-replayed-links",
+  "source": "comic_archive/adapters/tapas.py",
+  "old": "                    on_replay(current, page)",
+  "new": "                    pass",
+  "test_file": "test_purchase_history.py",
+  "test": "test_replaying_a_shifted_page_retains_new_links_without_claiming_coverage"
+ },
+ {
+  "id": "omit-phase-times",
+  "source": "comic_archive/support_log.py",
+  "old": "timings = _part(_phase_timings, library)",
+  "new": "timings = []",
+  "test_file": "test_support_log.py",
+  "test": "test_phase_times_survive_log_rotation_and_only_export_known_counters"
  }
 ]

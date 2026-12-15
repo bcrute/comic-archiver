@@ -1,4 +1,6 @@
 import json
+import os
+import time
 from pathlib import Path
 import shutil
 import tempfile
@@ -20,6 +22,118 @@ class ReconciliationTests(unittest.TestCase):
             inventory.observe('42','Series',[{'id':'81','title':'E','order':1,'access_state':'tapas_free'}],'subscribed')
         with patch('builtins.print'), patch('comic_archive.jobs.Store',Store):archive_discovered(self.adapter,self.root,limit=1)
         self.archive=next(self.root.glob('*/*.cbz'))
+
+    def test_discovery_file_operations_do_not_grow_with_the_archive(self):
+        """The normal fixture stays small. COMIC_ARCHIVER_SCALE=1 exercises 50k CBZs and 250k rows."""
+        from comic_archive import inventory as module
+        from comic_archive.inventory import file_signature, timestamp
+        from comic_archive.jobs import sync
+        from comic_archive.audit import finish_download
+        from unittest.mock import Mock
+
+        large = os.environ.get('COMIC_ARCHIVER_SCALE') == '1'
+        saved, series = (50_000, 73_000) if large else (50, 73)
+        template = self.archive.read_bytes()
+        record = json.loads(self.archive.with_suffix('.json').read_text())
+        stamp = timestamp()
+        with Inventory(self.root) as inv:
+            inv.db.executemany("INSERT INTO series (id,title,provenance,first_seen,last_seen) VALUES (?, 'Fixture', ?, ?, ?)",
+                               ((str(1000 + i), '["subscribed"]', stamp, stamp) for i in range(series - 1)))
+            def rows():
+                for i in range(saved * 5 - 1):
+                    key, title = str(i + 1000), str(1000 + i % (series - 1))
+                    if i >= saved - 1:
+                        yield (key, title, 'unavailable', 'unavailable_or_unverified', None, None, stamp)
+                        continue
+                    folder = self.root / str(1000 + i // 50)
+                    folder.mkdir(exist_ok=True)
+                    path = folder / (key + '.cbz')
+                    path.write_bytes(template)
+                    record.update(source_episode_id=key, source_series_id=title)
+                    path.with_suffix('.json').write_text(json.dumps(record))
+                    yield (key, title, 'archived', 'tapas_free', path.relative_to(self.root).as_posix(),
+                           file_signature(path), stamp)
+            inv.db.executemany("INSERT INTO episodes (id,series_id,status,access_state,archive_path,file_signature,"
+                               "observed_at,title) VALUES (?,?,?,?,?,?,?,'Episode')", rows())
+            inv.db.commit()
+        self.adapter.inspect_series = lambda key, **kw: dict(authenticated=True, complete=True,
+                                                             source_series_id=key, title='Fixture', episodes=[])
+        def page(cursor):
+            index = cursor['index'] if cursor else 0
+            return dict(authenticated=True, scope_verified=True, page_identity=f'index:{index}',
+                        record_ids=[str(index)], links=[], boundary_verified=False,
+                        next_cursor={'contract': 'tapas-transactions-index-v1', 'index': index + 1})
+        self.adapter.purchase_history_page = Mock(side_effect=page)
+        counts = dict(enumerations=0, signatures=0)
+        def count(name, function):
+            def measured(*args, **kwargs):
+                counts[name] += 1
+                return function(*args, **kwargs)
+            return measured
+        with patch.object(module, 'episode_archives', count('enumerations', module.episode_archives)), \
+                patch.object(module, 'file_signature', count('signatures', file_signature)):
+            before = time.perf_counter()
+            for i in range(3):
+                result = sync(self.adapter, self.root, refresh_lists=False, history_round='scale',
+                              scan_only=True, scan_limit=10, all_series=True)
+                self.assertEqual(result['refresh']['series_checks_completed'], 10)
+                self.assertEqual(result['refresh']['purchase_history']['pages'], i + 1)
+                self.assertNotIn('saved_files', result['phase_ms'])
+            elapsed = time.perf_counter() - before
+            self.assertEqual(counts, dict(enumerations=0, signatures=0))
+            before = time.perf_counter()
+            final = finish_download(self.root)
+            check_seconds = time.perf_counter() - before
+            self.assertEqual(final['recorded_archived_episode_count'], saved)
+            self.assertTrue(final['completion_check_passed'])
+            self.assertGreaterEqual(counts['signatures'], saved)
+            self.assertGreater(counts['enumerations'], 0)
+        if large:
+            print(f'Scale: {saved} archives, {saved*5} episodes, three discovery steps {elapsed:.3f}s, '
+                  f'zero archive operations, final check {check_seconds:.3f}s {counts}', flush=True)
+
+    def test_worker_walks_once_for_file_batches_and_recovers_missing_files_at_completion(self):
+        from comic_archive.worker import execute
+        from comic_archive.jobs import sync
+        request = {'operation': 'archive_discovered', 'args': {'limit': 1}}
+        audit = {'operation': 'audit_account', 'args': {}}
+        updates = []
+        self.adapter.access = {'81': 'tapas_free'}
+        with patch('comic_archive.jobs.Store', Store), patch('builtins.print'):
+            first = execute(self.adapter, request, library=self.root)
+            self.assertIn('saved_files', first['phase_ms'])
+            with patch.object(Inventory, 'reconcile', side_effect=AssertionError('repeated walk')):
+                second = execute(self.adapter, request, library=self.root)
+                self.assertNotIn('saved_files', second['phase_ms'])
+                sync(self.adapter, self.root, scan_only=True, refresh_lists=False)
+            self.archive.unlink()
+            result = execute(self.adapter, audit, library=self.root, audit_progress=updates.append)
+            self.assertFalse(result['completion_check_passed'])
+            self.assertEqual(result['repairable_files'], 1)
+            self.assertIn('folders', {p['audit_stage'] for p in updates})
+            self.assertEqual(execute(self.adapter, request, library=self.root)['archived_episode_ids'], ['81'])
+            self.assertTrue(execute(self.adapter, audit, library=self.root)['completion_check_passed'])
+            self.assertIn('saved_files', execute(self.adapter, request, library=self.root)['phase_ms'])
+
+    def test_interrupted_file_check_never_marks_completion_or_creates_a_missing_index(self):
+        from comic_archive.worker import execute
+        from comic_archive.models import ArchiveError
+        task = {'operation': 'audit_account', 'args': {}}
+        with patch('comic_archive.task_cancellation.started_stop_requested', return_value=True):
+            self.assertEqual(execute(self.adapter, task, library=self.root), {'status': 'cancelled'})
+        with self.assertRaises(ArchiveError):
+            execute(self.adapter, task, library=self.root / 'Missing')
+        self.assertFalse((self.root / 'Missing').exists())
+
+    def test_final_check_recovers_a_rename_and_flags_changed_content(self):
+        from comic_archive.audit import finish_download
+        folder = self.archive.parent.rename(self.root / 'Moved')
+        path = folder / self.archive.name
+        self.assertTrue(finish_download(self.root)['completion_check_passed'])
+        path.write_bytes(b'broken')
+        result = finish_download(self.root)
+        self.assertFalse(result['completion_check_passed'])
+        self.assertEqual(result['repairable_files'], 1)
 
     def test_private_archive_shaped_files_cannot_suppress_a_queued_episode(self):
         private=self.root/'.private'

@@ -89,6 +89,13 @@ class AndroidCardTests(unittest.TestCase):
         self.worker = {'running': True, 'state': 'stopping'}
         self.assertEqual(self.card()['title'], 'Finishing the current step')
 
+    def test_file_check_progress_reaches_the_android_card(self):
+        self.sign_in()
+        self.worker = {'running': True, 'state': 'busy'}
+        self.registry.account.update(configured=True, status='running', phase='verify')
+        self.registry.progress.update(phase='verify', status='running', audit_stage='records', audit_elapsed_seconds=65)
+        self.assertEqual(said(self.card())[2], ('Checking saved files · 1m 5s', False))
+
     def test_purchase_history_progress_reaches_the_android_card(self):
         self.sign_in()
         self.worker = {'running': True, 'state': 'busy'}

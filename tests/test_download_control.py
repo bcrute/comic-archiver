@@ -1013,6 +1013,23 @@ class ControllerTests(Controller):
         self.assertEqual(waits, [3, 0])  # Go does not make the person wait for the upload either.
         self.assertEqual((self.state()['status'], self.state()['stage']), ('running', 'lists'))
 
+    def test_only_one_automatic_repair_pass_after_final_file_check(self):
+        self.go()
+        self.read_lists()
+        self.published()
+        self.pending_episode()
+        incomplete = dict(completion_check_passed=False, repairable_files=1,
+                          missing_recorded_accessible_episode_count=1, inventory_index_problem_count=0)
+        self.ok(incomplete)
+        self.assertEqual(self.published()[1]['operation'], 'archive_discovered')
+        with Inventory(self.library) as inventory:
+            inventory.mark('81', 'archived')
+        self.ok(counted(archived_episode_ids=['81']))
+        self.assertEqual(self.published()[1]['operation'], 'audit_account')
+        self.ok(incomplete)
+        self.tick()
+        self.assertEqual(self.state()['code'], 'archive_incomplete')
+
     def test_lightweight_completion_finishes_without_claiming_a_fresh_integrity_audit(self):
         self.go()
         self.read_lists()

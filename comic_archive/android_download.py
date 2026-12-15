@@ -130,7 +130,7 @@ def status(workspace):
                     'series_checks_completed', 'series_check_target_count')
             progress = {k: safe[k] for k in keys if k in safe}
             if safe.get('phase') in {'authentication', 'account_list', 'scan', 'metadata',
-                                     'archive', 'history', 'history_series'}:
+                                     'archive', 'history', 'history_series', 'purchase_history', 'verify'}:
                 progress['phase'] = safe['phase']
             progress['age_seconds'] = max(0, int(time.time() - path.stat().st_mtime))
     except (ArchiveError, OSError, sqlite3.Error):

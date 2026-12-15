@@ -18,7 +18,7 @@ LINK = re.compile(r'https://tapas\.io/(?:series/[A-Za-z0-9_-]{1,100}(?:/info)?|e
 MAX_PAGES = 10000
 CODES = {None, 'history_reader_unavailable', 'history_view_unverified', 'history_rows_unverified',
          'history_page_repeated', 'history_continuation_unverified', 'history_association_unresolved'}
-DIAGNOSTIC_REASONS = {'metadata_unverified', 'page_records_unverified', 'page_identity_unverified',
+DIAGNOSTIC_REASONS = {'history_shifted', 'metadata_unverified', 'page_records_unverified', 'page_identity_unverified',
                       'unexpected_page_result', 'account_scope_unverified', 'page_index_mismatch',
                       'page_repeated', 'page_rows_repeated', 'continuation_unverified', 'authentication_required',
                       'network_unavailable', 'request_failed'}
@@ -117,9 +117,10 @@ def _unverified_page(value, reason, error=None):
                  status='partial', code='history_rows_unverified')
 
 
-def _read_history_page(adapter, value):
+def _read_history_page(adapter, value, on_replay):
+    options = {'on_replay': on_replay} if getattr(adapter, 'supports_history_replay', False) is True else {}
     try:
-        return adapter.purchase_history_page(value['cursor'])
+        return adapter.purchase_history_page(value['cursor'], **options)
     except MetadataError as error:
         browser_page = getattr(adapter, 'purchase_history_browser_page', None)
         if (value['status'] != 'partial' or not callable(browser_page)
@@ -130,7 +131,7 @@ def _read_history_page(adapter, value):
             error.history_browser_attempted = False
             raise
         try:
-            page = browser_page(value['cursor'])
+            page = browser_page(value['cursor'], **options)
         except MetadataError:
             page = None
         except ArchiveError:
@@ -294,6 +295,30 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
         return bool(inventory.db.execute('SELECT 1 FROM purchase_history_links WHERE binding=? AND resolved=0',
                                          (binding[0],)).fetchone())
 
+    replayed = changed = 0
+
+    def on_replay(index, page):
+        # The adapter has verified this earlier index. Never advance the durable cursor here.
+        # If the prefix moved, retain any new candidates but require a fresh pass for coverage.
+        nonlocal replayed, changed
+        check()
+        replayed += 1
+        fingerprint = hashlib.sha256(json.dumps([page['page_identity'], page['record_ids']]).encode()).hexdigest()
+        if page['next_cursor'] is not None and inventory.db.execute(
+                'SELECT 1 FROM purchase_history_pages WHERE round_id=? AND fingerprint=?',
+                (round_id, fingerprint)).fetchone():
+            return
+        changed += 1
+        value['history_gap_seen'] = True
+        _record_failure(value, 'history_shifted')
+        value['last_failure'].update(request_page_index=index, pager_replayed=True)
+        value['discovered'] += inventory.db.executemany(
+            'INSERT OR IGNORE INTO purchase_history_links(binding,url) VALUES (?,?)',
+            [(binding[0], url) for url in page['links'] if LINK.fullmatch(url)]).rowcount
+        save(inventory, value)
+        if page['next_cursor'] is None:
+            raise MetadataError('The purchase history ended before the saved position.')
+
     inbox_pending = resolve()
     if not inbox_pending and value.get('terminal_status'):
         value['status'] = value.pop('terminal_status')
@@ -301,7 +326,7 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
         for _ in range(pages):
             check()
             try:
-                page = _read_history_page(adapter, value)
+                page = _read_history_page(adapter, value, on_replay)
             except MetadataError as error:
                 from .adapters.tapas_history import REASONS
                 reason = getattr(error, 'history_reason', None)
@@ -449,6 +474,8 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
         value.update(status='partial', code='history_association_unresolved')
     value['checked_at'] = timestamp()
     save(inventory, value)
+    if replayed:
+        LOG.info('purchase history: replayed_pages=%d changed_pages=%d', replayed, changed)
     LOG.info('purchase history: status=%s code=%s pages=%s new_pages=%s links=%s unresolved=%s new_series=%s',
              value['status'], value.get('code'), value['pages'], pages_read, value['discovered'], unresolved, added)
     return summary(inventory) | {'pages_read': pages_read, 'series_added': added, 'links_processed': processed}

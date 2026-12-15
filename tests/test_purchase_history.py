@@ -414,6 +414,26 @@ class PurchasePageTests(unittest.TestCase):
         self.answer = {'code': 200, 'data': {'body': self.body, 'pagination': {'index': 0, 'has_next': True}}}
         self.http.transport.get.side_effect = lambda *args, **kwargs: json.dumps(self.answer).encode()
 
+    def test_replaying_a_shifted_page_retains_new_links_without_claiming_coverage(self):
+        self.adapter.purchase_series_identity = Mock(side_effect=lambda url: {
+            'title': 'Series', 'source_series_id': '1' if url.endswith('older') else '2'})
+        first = json.dumps(self.answer).encode()
+        shifted = json.dumps(self.answer | {'data': self.answer['data'] | {
+            'body': self.body.replace('/series/older', '/series/new') + self.body}}).encode()
+        last = json.dumps({'code': 200, 'data': {'body': self.body,
+                          'pagination': {'index': 1, 'has_next': False}}}).encode()
+        for changed in (False, True):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as root, Inventory(Path(root)) as inv:
+                inv.bind_account('synthetic-account')
+                self.http.transport.get.side_effect = [first, shifted if changed else first, last]
+                purchase_history.reconcile(self.adapter, inv, 'round', lambda: None, pages=1)
+                self.adapter._history_walked = None
+                result = purchase_history.reconcile(self.adapter, inv, 'round', lambda: None, pages=1)
+                self.assertEqual(result['pages'], 2)
+                self.assertEqual(result['discovered'], 2 if changed else 1)
+                self.assertEqual(result['status'], 'partial' if changed else 'checked')
+                self.assertEqual(inv.db.execute('SELECT COUNT(*) FROM series').fetchone()[0], 2 if changed else 1)
+
     def test_indexed_api_uses_normal_read_transport_and_retains_no_financial_details(self):
         page = self.adapter.purchase_history_page()
         self.http.check_session.assert_not_called()

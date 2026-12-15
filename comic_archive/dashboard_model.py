@@ -303,6 +303,14 @@ def space_row(estimate, to_cloud=False):
     return text, short
 
 
+def file_check_progress(p):
+    if (p.get('phase') != 'verify' or p.get('status') != 'running'
+            or p.get('audit_stage') not in ('records', 'folders', 'locations', 'receipts')):
+        return ''
+    elapsed = number(p.get('audit_elapsed_seconds'))
+    return say('dashboard.checking_saved_files') + (f' · {duration(elapsed)}' if elapsed else '')
+
+
 def step_progress(p):
     """The step being worked on, as plainly as the dashboard puts it."""
     if not isinstance(p, dict) or p.get('status') != 'running' or p.get('cancellation_requested'):
@@ -310,6 +318,8 @@ def step_progress(p):
     if p.get('phase') == 'scan' and type(p.get('series_check_target_count')) is int:
         return say('dashboard.checked_of_series_in_this_step', n=display(p.get('series_checks_completed')), n2=display(p['series_check_target_count']))
     if p.get('phase') == 'verify':
+        if text := file_check_progress(p):
+            return text
         stage = p.get('audit_stage')
         if stage == 'discovering':
             return say('dashboard.finding_saved_archives_on_this_device')
@@ -642,6 +652,8 @@ def card_summary(s=None, v=None):
             text = say('dashboard.waiting_for_wi_fi') if v['allow_visible'] else say('dashboard.waiting_to_retry_automatically')
             text = v.get('image_retry') or v.get('source_retry') or text
             label, tone = say('dashboard.waiting'), 'working'
+        elif checking_files := file_check_progress(progress):
+            text, label = checking_files, say('downloads.working')
         elif checking_history:
             text, label = purchase_history_progress(purchase), say('downloads.working')
         elif v['live_waiting']:

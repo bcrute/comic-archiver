@@ -281,13 +281,23 @@ there is no in-app file browser or viewer. Settings retain folder selection,
 cloud configuration and the provider link. The shared archive/export APIs remain
 available to the independently approved file source and platform integrations.
 
-During the final local integrity check, the existing dashboard rows show the
-archive count checked, archive bytes checked and time spent checking. The note
-explains that large libraries can take minutes and that this phase makes no
-provider requests. Progress checkpoints and diagnostic counts are published at
-most once per minute, plus phase boundaries; they reuse the verification pass
-and do not trigger recounts. Logs include the stage, checked/total archives,
-bytes, integrity failures and elapsed seconds without filenames or account data.
+List discovery uses the SQLite inventory. The downloader reconciles the library
+before the first file batch in a worker session and again before reporting
+completion. It checks each newly saved episode as it goes. The card shows
+**Checking saved files** and elapsed time while the worker checks local files.
+The final pass can recover renamed files or queue selected missing or changed
+episodes. An ordinary download gets one repair pass. A dedicated purchase
+history retry stays within its original selection. A separate integrity audit
+still checks the contents of every file.
+
+**Save log for support** includes phase times in milliseconds for up to 40
+recent batches, plus the most recent final check. Those counters come from
+SQLite and survive log rotation. The desktop downloader excerpt is limited to
+32 KiB and the scrubbed attachment to 128 KiB. To run the large version of the
+filesystem regression on the build machines, set `COMIC_ARCHIVER_SCALE=1`
+for `test_inventory_reconcile.py`. It writes 50,000 small CBZs and their
+metadata, indexes 250,000 episodes and counts archive enumerations and
+signature checks independently of machine speed.
 
 Time left and Space are guessed from episodes queued plus series never checked
 (each taken to hold a typical series), whether or not anything is queued at that

@@ -32,6 +32,7 @@ object DownloadStatus {
                     "authentication" -> say("downloads.checking_sign_in")
                     "metadata" -> say("downloads.reading_series_information")
                     "history" -> say("downloads.reading_account_history")
+                    "verify" -> say("dashboard.checking_saved_files")
                     "purchase_history" -> say("dashboard.checking_purchase_history")
                     else -> when (account.optString("phase")) {
                         "lists" -> {
@@ -43,7 +44,7 @@ object DownloadStatus {
                         "series" -> say("dashboard.checking_series_and_downloading")
                         "archive" -> say("dashboard.downloading_episodes")
                         "existing_backlog" -> say("dashboard.finishing_saved_downloads")
-                        "verify" -> say("dashboard.finishing_download")
+                        "verify" -> say("dashboard.checking_saved_files")
                         else -> say("downloads.starting")
                     }
                 }

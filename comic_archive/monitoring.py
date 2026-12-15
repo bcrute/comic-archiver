@@ -33,7 +33,7 @@ def _progress(value):
         result['phase'] = value['phase']
     elif 'episode_id' in result:
         result['phase'] = 'archive'
-    if value.get('audit_stage') in ('discovering', 'archives', 'reconciling', 'complete'):
+    if value.get('audit_stage') in ('discovering', 'archives', 'reconciling', 'complete', 'records', 'folders', 'locations', 'receipts'):
         result['audit_stage'] = value['audit_stage']
     if isinstance(value.get('category'),str) and value['category'] in sites.LISTS:
         result['category'] = value['category']
