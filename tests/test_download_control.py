@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from support import PRIVATE_FILE, PRIVATE_FOLDER
 from comic_archive import account_ui, download_control as dc
+from comic_archive.errors import LibraryBusy
 from comic_archive.inventory import Inventory
 from comic_archive.models import ArchiveError
 from comic_archive.worker import private_json
@@ -601,12 +602,36 @@ class ControllerTests(Controller):
                                              source_http_status=429, retry_after_seconds=7200))
         self.tick()
         dc.request_stop(self.session, self.library)
-        self.go()
+        dc.start(self.session, self.library, list_only=True)
         self.tick()
         self.assertFalse(self.requests())
         self.assertGreater(self.status()['retry']['seconds'], 7100)
         self.later(7200)
         self.assertEqual(self.published()[1]['args']['history_retry'], retry)
+
+    def test_switching_a_paused_history_retry_to_files_saves_the_existing_queue_first(self):
+        from comic_archive.purchase_history import state
+        dc.start(self.session, self.library, list_only=True)
+        self.read_lists()
+        self.tick()
+        dc.retry_purchase_history(self.session, self.library)
+        self.assertTrue(self.published()[1]['args']['history_retry'])
+        cursor = {'contract': 'tapas-transactions-index-v1', 'index': 155}
+        self.purchase_history('pending', pages=155, discovered=348, cursor=cursor)
+        self.pending_episode()
+        dc.request_stop(self.session, self.library)
+        with self.assertRaises(LibraryBusy):
+            self.go()
+        self.ok(counted(status='cancelled'))
+        self.tick()
+        self.assertFalse(self.requests())
+        self.go()
+        result = self.status()
+        self.assertNotIn('history_retry_active', result)
+        self.assertEqual(result['purchase_history']['pages'], 155)
+        self.assertEqual(self.published()[1]['operation'], 'archive_discovered')
+        with Inventory(self.library, read_only=True) as inventory:
+            self.assertEqual(state(inventory)['cursor'], cursor)
 
     def test_thorough_paid_only_round_keeps_history_and_reads_three_tapas_lists(self):
         from comic_archive import download_selection

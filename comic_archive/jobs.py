@@ -725,7 +725,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             job_progress(inventory.root, run_id, phase='purchase_history')
             try:
                 # With the history the only thing read, a step takes its pages together: most name nothing new.
-                pages = 10 if series_scope.purchases_only(inventory.db) else 1
+                pages = 10 if history_retry or series_scope.purchases_only(inventory.db) else 1
                 purchase_check.update(reconcile(adapter, inventory, history_round, budget.check, pages=pages, links=10, **({'retry': history_retry} if history_retry else {})))
             except ArchiveError as error:
                 # A purchase-history page the site answered with an error must not keep the lists and the series

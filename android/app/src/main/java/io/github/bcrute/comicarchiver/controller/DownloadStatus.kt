@@ -32,6 +32,7 @@ object DownloadStatus {
                     "authentication" -> say("downloads.checking_sign_in")
                     "metadata" -> say("downloads.reading_series_information")
                     "history" -> say("downloads.reading_account_history")
+                    "purchase_history" -> say("dashboard.checking_purchase_history")
                     else -> when (account.optString("phase")) {
                         "lists" -> {
                             val lists = account.optJSONObject("lists")

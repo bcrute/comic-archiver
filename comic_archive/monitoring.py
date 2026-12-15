@@ -29,7 +29,7 @@ def _progress(value):
     for key in ('series_id','episode_id'):
         if isinstance(value.get(key),str) and re.fullmatch(r'[1-9][0-9]{0,19}',value[key]):
             result[key] = value[key]
-    if isinstance(value.get('phase'),str) and value['phase'] in {'authentication','history','history_series','account_list','scan','metadata','verify'}:
+    if isinstance(value.get('phase'),str) and value['phase'] in {'authentication','history','purchase_history','history_series','account_list','scan','metadata','verify'}:
         result['phase'] = value['phase']
     elif 'episode_id' in result:
         result['phase'] = 'archive'

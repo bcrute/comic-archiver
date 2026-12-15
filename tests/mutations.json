@@ -10890,8 +10890,8 @@
  {
   "id": "list-start-forgets-the-refused-episode",
   "source": "comic_archive/download_control.py",
-  "old": "list_only=int(list_only), retry_owed=int(list_only and owed), steps_since_start=0,",
-  "new": "list_only=int(list_only), source_episode=None if list_only else value['source_episode'], retry_owed=int(list_only and owed), steps_since_start=0,",
+  "old": "list_only=int(list_only), history_retry=None, retry_owed=int(list_only and owed), steps_since_start=0,",
+  "new": "list_only=int(list_only), history_retry=None, source_episode=None if list_only else value['source_episode'], retry_owed=int(list_only and owed), steps_since_start=0,",
   "test_file": "test_download_control.py",
   "test": "test_a_list_round_keeps_the_refused_episode_for_the_next_go_to_try_alone"
  },
@@ -12362,10 +12362,26 @@
  {
   "id": "purchase history read a page a step with only Paid chosen",
   "source": "comic_archive/jobs.py",
-  "old": "                pages = 10 if series_scope.purchases_only(inventory.db) else 1",
+  "old": "                pages = 10 if history_retry or series_scope.purchases_only(inventory.db) else 1",
   "new": "                pages = 1",
   "test_file": "test_jobs.py",
   "test": "test_with_only_paid_chosen_a_step_reads_the_purchase_history_several_pages_at_a_time"
+ },
+ {
+  "id": "dedicated history retry drops its page batch",
+  "source": "comic_archive/jobs.py",
+  "old": "                pages = 10 if history_retry or series_scope.purchases_only(inventory.db) else 1",
+  "new": "                pages = 10 if series_scope.purchases_only(inventory.db) else 1",
+  "test_file": "test_jobs.py",
+  "test": "test_dedicated_history_retry_resumes_a_large_checkpoint_and_batches_pages"
+ },
+ {
+  "id": "history retry ignores a changed download mode",
+  "source": "comic_archive/download_control.py",
+  "old": "        if value and value['history_retry'] and list_only == bool(value['list_only']):",
+  "new": "        if value and value['history_retry']:",
+  "test_file": "test_download_control.py",
+  "test": "test_switching_a_paused_history_retry_to_files_saves_the_existing_queue_first"
  },
  {
   "id": "site the record remembers is not read back",
