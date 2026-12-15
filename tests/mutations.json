@@ -9802,8 +9802,8 @@
  {
   "id": "comic-series-scan-scope-ignored",
   "source": "comic_archive/inventory.py",
-  "old": "rows = [row for row in rows if includes(chosen, row['id'])]",
-  "new": "rows = list(rows)",
+  "old": "selection = '1' if all_series else comic_selection.clause(self.db, 's')",
+  "new": "selection = '1'",
   "test_file": "test_comic_selection.py",
   "test": "test_scan_limit_applies_after_selection_and_excluded_gaps_do_not_hold_completion"
  },
@@ -12098,8 +12098,8 @@
  {
   "id": "left-out series is still checked",
   "source": "comic_archive/inventory.py",
-  "old": "        rows = [row for row in rows if row['id'] not in out]\n",
-  "new": "        rows = list(rows)\n",
+  "old": "scope = series_scope.sql(self.db, 's.id')",
+  "new": "scope = '1'",
   "test_file": "test_series_scope.py",
   "test": "test_a_left_out_series_is_not_checked_counted_or_listed_and_comes_back_with_free"
  },
