@@ -278,7 +278,9 @@ class DownloadIntegrationTests(unittest.TestCase):
         download_control.retry_purchase_history(self.session, self.library)
         download_control.retry_purchase_history(self.session, self.library)
         download_control.request_stop(self.session, self.library)
-        download_control.start(self.session, self.library)
+        # Continue in the chosen mode. The default requests episode files, which
+        # deliberately leaves a paused list-only retry for the normal queue.
+        download_control.start(self.session, self.library, list_only=list_only)
         self.executed.clear()
         before_reopen = None
         if not list_only and not unavailable:
