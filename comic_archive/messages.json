@@ -1043,6 +1043,7 @@
  "window.paid_picked_matches": "Save matching permanent unlocks and free episodes in the same series.",
  "window.paid_save_matches": "Automatically save permanent unlocks and free episodes in the same series. No picks needed.",
  "window.paid_series": "Paid series",
+ "window.pause_before_changing_download_settings": "Pause before changing download settings.",
  "window.pause_this_provider_before_changing_its": "Pause this provider before changing its download mode.",
  "window.pause_this_provider_before_clearing": "Pause this provider before clearing.",
  "window.reading_saved_file_counts_previous_totals": "Reading saved-file counts. Previous totals stay visible until the count finishes.",

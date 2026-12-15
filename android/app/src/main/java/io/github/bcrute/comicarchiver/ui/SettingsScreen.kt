@@ -134,8 +134,10 @@ fun SettingsScreen(
                     Text(say("settings.update_android_system_webview_to_save"))
             }
         }
-        if (settings.downloadTypes.isNotEmpty())
-            DownloadTypesCard(settings.downloadTypes, settings.downloadExtras, settings.thoroughOwnership, siteName, busy, onDownloadTypes)
+        if (settings.downloadTypes.isNotEmpty()) {
+            if (saving) Text(say("window.pause_before_changing_download_settings"))
+            DownloadTypesCard(settings.downloadTypes, settings.downloadExtras, settings.thoroughOwnership, siteName, busy || saving, onDownloadTypes)
+        }
     }
 }
 

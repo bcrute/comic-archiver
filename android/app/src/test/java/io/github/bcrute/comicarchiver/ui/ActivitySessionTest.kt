@@ -243,9 +243,11 @@ class ActivitySessionTest {
         try {
             compose.onNodeWithTag("card-action-tapas").performScrollTo().performClick()
             awaitState { controller.state.value.download is DownloadState.Running }
-            // The change pauses the download while it is applied; the phone reads that pause.
-            app.fake.settingsGate = entered to release
             compose.runOnIdle { controller.setDownloadTypes(mapOf("bought" to true, "free" to false)) }
+            assertEquals(0, app.fake.count("configure_settings"))
+            // Only a speed change still pauses and resumes automatically.
+            app.fake.settingsGate = entered to release
+            compose.runOnIdle { controller.setDownloadSpeed("slow") }
             awaitState { entered.count == 0L }
             app.fake.statusPayload = stopped
             val read = app.fake.count("download_status")
@@ -254,7 +256,7 @@ class ActivitySessionTest {
             app.fake.statusPayload = running
             release.countDown()
             awaitState { !controller.state.value.settingsBusy }
-            assertEquals(listOf(true, false), controller.state.value.settings?.downloadTypes?.map { it.chosen })
+            assertEquals("slow", controller.state.value.settings?.speed)
             val after = app.fake.count("download_status")
             awaitState { app.fake.count("download_status") >= after + 2 }
             assertTrue(controller.state.value.download is DownloadState.Running)
@@ -262,6 +264,10 @@ class ActivitySessionTest {
             // A pause that is not a change's still ends it.
             app.fake.statusPayload = stopped
             awaitState { controller.state.value.download == DownloadState.Paused("user") }
+            compose.runOnIdle { controller.setDownloadTypes(mapOf("bought" to true, "free" to false)) }
+            awaitState { !controller.state.value.settingsBusy }
+            assertEquals(listOf(true, false), controller.state.value.settings?.downloadTypes?.map { it.chosen })
+            assertEquals(DownloadState.Paused("user"), controller.state.value.download)
         } finally { release.countDown(); compose.runOnIdle { controller.pause() } }
     }
 
@@ -478,7 +484,7 @@ class ActivitySessionTest {
             assertEquals(listOf(root), ActiveDownloads.all())
             // The change pauses the download while it is applied, with nothing in flight for a moment.
             app.fake.settingsGate = entered to release
-            compose.runOnIdle { controller.setDownloadTypes(mapOf("bought" to true, "free" to false)) }
+            compose.runOnIdle { controller.setDownloadSpeed("slow") }
             awaitState { entered.count == 0L }
             app.fake.statusPayload = stopped
             val read = app.fake.count("download_status")

@@ -893,6 +893,7 @@ class DefaultAppController(
     }
 
     override fun setDownloadTypes(value: Map<String, Boolean>) {
+        if (_state.value.downloadActive || admitted || goPending.value) return
         changeSettings(JSONObject().put("download_types", JSONObject(value)))
     }
 

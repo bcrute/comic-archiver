@@ -1060,7 +1060,7 @@ class DashboardTests(PagesCase):
         previous = dict.fromkeys(labels, True)
         self.shell.open = ['tapas']
         actions = self.sites['tapas']
-        actions.account(status='running', phase='archive', download_extras={})
+        actions.account(status='stopped', phase='archive', download_extras={})
         self.open()
         menu = self.dashboard.cards['tapas'].selection.menu()
         settings = next(action for action in menu.actions() if action.text() == 'Download settings…')
@@ -1108,6 +1108,20 @@ class DashboardTests(PagesCase):
         self.sites['tapas'].account(status='running', phase='archive', download_extras={})
         self.open()
         card = self.dashboard.cards['tapas']
+        menu = card.selection.menu()
+        settings = next(action for action in menu.actions() if action.text() == 'Download settings…')
+        for list_only in (True, False):
+            self.actions.account(status='running', list_only=list_only)
+            self.pages.poll_site('tapas')
+            menu.aboutToShow.emit()
+            self.assertFalse(settings.isEnabled())
+            self.assertIn('Pause', settings.toolTip())
+            self.pages.download_types(dict(free=False), 'tapas')
+            self.assertFalse(self.actions.named('download_types'))
+        card.action.click()
+        settle()
+        menu.aboutToShow.emit()
+        self.assertTrue(settings.isEnabled())
         errors = []
 
         def choose():
@@ -1124,7 +1138,7 @@ class DashboardTests(PagesCase):
                     dialog.reject()
 
         QtCore.QTimer.singleShot(0, self.window, choose)
-        next(action for action in card.selection.menu().actions() if action.text() == 'Download settings…').trigger()
+        settings.trigger()
         settle()
         self.assertEqual(errors, [])
         choices = dict(bought=True, free=False, limited=True, unclassified=True)

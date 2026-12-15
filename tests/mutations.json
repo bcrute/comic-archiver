@@ -9877,7 +9877,7 @@
   "old": "if chosen['free']:\n        parts.append(free)",
   "new": "if True:\n        parts.append(free)",
   "test_file": "test_account_ui.py",
-  "test": "test_unchecking_only_free_during_a_tapas_download_preserves_other_types_and_files"
+  "test": "test_unchecking_only_free_after_pausing_tapas_preserves_other_types_and_files"
  },
  {
   "id": "history-retry-leaves-unverified-cursor-terminal",

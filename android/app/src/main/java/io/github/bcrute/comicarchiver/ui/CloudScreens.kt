@@ -41,7 +41,6 @@ import io.github.bcrute.comicarchiver.controller.AppState
 import io.github.bcrute.comicarchiver.controller.AppTheme
 import io.github.bcrute.comicarchiver.controller.CloudRequest
 import io.github.bcrute.comicarchiver.controller.CloudStatus
-import io.github.bcrute.comicarchiver.controller.DownloadState
 import io.github.bcrute.comicarchiver.controller.SignInState
 import io.github.bcrute.comicarchiver.runtime.WorkingLibrariesState
 import io.github.bcrute.comicarchiver.words.say
@@ -112,7 +111,7 @@ fun SettingsPages(state: AppState, onTheme: (AppTheme) -> Unit, onWifiOnly: (Boo
             "Comics folder" -> Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { comicsFolder() }
             "Libraries" -> WorkingLibrariesScreen(workingLibraries, workingLibraryActions, state.failedLibraryId)
             "Downloads" -> SettingsScreen(state.settings, state.settingsBusy || state.siteBusy || state.libraryBusy || state.signOutPending || !state.workspaceReady,
-                state.download is DownloadState.Running || state.download is DownloadState.Planning,
+                state.downloadActive,
                 state.settingsNotice, onWifiOnly, onSpeed, onRefresh, state.theme, onTheme,
                 state.siteCards.firstOrNull { it.site == state.site },
                 state.sites.firstOrNull { it.key == state.site }?.name ?: if (state.site == "tapas") "Tapas" else state.site,

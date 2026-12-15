@@ -17,7 +17,7 @@ import secrets
 import sqlite3
 
 from . import osdep, sites
-from .errors import LibraryBusy
+from .errors import DownloadSelectionChangeError, LibraryBusy
 from .inventory import ASSET_RETRY_COOLDOWN_SECONDS, Inventory, failing
 from .locking import LibraryLock, wait_for_library
 from .models import ArchiveError
@@ -1168,7 +1168,7 @@ def start(session, library=Path('Library'), *, list_only=False):
 
 
 
-def change_speed(session, library, save, wait, can_resume, *, selection=False):
+def change_speed(session, library, save, wait, can_resume, *, selection=False, require_paused=False):
     """Replace a paced step only after its real terminal receipt, retaining progress and retry state.
 
     The controller lock prevents another task being reserved during the change. The
@@ -1179,6 +1179,9 @@ def change_speed(session, library, save, wait, can_resume, *, selection=False):
         def stop(db, value, root):
             if value is None:
                 return None
+            # A stale settings dialog must never cancel a newly started step or its automatic retry.
+            if require_paused and value['status'] in ('running', 'waiting'):
+                raise DownloadSelectionChangeError('running')
             task = _outstanding(db)
             if not selection and task is not None and task['kind'] not in ('download', 'probe', 'series'):
                 return None  # List discovery and local verification do not use the chosen pace.

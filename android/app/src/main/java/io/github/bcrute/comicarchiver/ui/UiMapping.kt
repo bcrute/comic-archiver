@@ -87,7 +87,7 @@ private fun AppState.siteCard(choice: SiteChoice, controls: Boolean): SiteCardUi
     val checking = restoring || shown && (signIn is SignInState.Page || signIn is SignInState.Settling)
     val signedIn = if (shown) signIn is SignInState.SignedIn || signIn is SignInState.Restoring && card?.signOut == true
         else card?.signOut == true && card.action != "signin"
-    val saving = if (shown) download is DownloadState.Planning || download is DownloadState.Running
+    val saving = if (shown) downloadActive
         else choice.saving || card?.action == "pause"
     val action = if (saving) CardAction.PAUSE else if (!signedIn) CardAction.SIGN_IN else CardAction.GO
     val failed = (signIn as? SignInState.Failed)?.takeIf { shown }?.let { signInNotice(it.code, choice.name)?.detail }

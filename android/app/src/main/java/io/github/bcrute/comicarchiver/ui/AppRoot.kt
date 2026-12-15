@@ -157,6 +157,7 @@ fun ComicArchiverAppRoot(
         val name = state.sites.firstOrNull { it.key == wanted }?.name ?: if (wanted == "tapas") "Tapas" else wanted
         val types = state.settings?.downloadTypes.orEmpty().takeIf { state.site == wanted && !state.siteBusy }.orEmpty()
         val extras = state.settings?.downloadExtras.orEmpty().takeIf { types.isNotEmpty() }.orEmpty()
+        val locked = state.site == wanted && state.downloadActive
         // What Save would send, as the choices stand; null while there is nothing to save.
         var pending by remember(wanted) { mutableStateOf<Map<String, Boolean>?>(null) }
         AlertDialog(
@@ -164,14 +165,15 @@ fun ComicArchiverAppRoot(
             title = { Text(say("window.download_choices_for", "name" to name)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (types.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (locked) Text(say("window.pause_before_changing_download_settings"))
+                    else if (types.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
                     else DownloadTypeChoices(types, state.settingsBusy, {}, extras, state.settings?.thoroughOwnership, onDraft = { pending = it })
                 }
             },
             // Save stays beside Cancel, in view however long the choices are: at the end of them it was a scroll away.
             confirmButton = {
                 TextButton(onClick = { pending?.let { chosen -> typesSite = null; controller.setDownloadTypes(chosen) } },
-                    enabled = pending != null && types.isNotEmpty()) { Text(say("settings.save_choices")) }
+                    enabled = !locked && !state.settingsBusy && pending != null && types.isNotEmpty()) { Text(say("settings.save_choices")) }
             },
             dismissButton = { TextButton(onClick = { typesSite = null }) { Text(say("app.cancel")) } },
         )

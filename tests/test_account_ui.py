@@ -173,12 +173,19 @@ class AccountUITests(unittest.TestCase):
         with Inventory(self.workspace.library, read_only=True) as inventory:
             self.assertEqual(inventory.status()['download_types'], choices)
 
-    def test_running_type_change_waits_for_receipt_preserves_files_and_excludes_the_old_backlog(self):
+    def test_running_type_change_requires_pause_then_excludes_the_old_backlog(self):
         from comic_archive.download_selection import TYPES
         task, _ = self.running_batch()
         saved = self.workspace.library / 'kept.cbz'
         saved.write_bytes(b'existing archive')
         choices = dict(bought=True, free=False, limited=False, unclassified=False)
+
+        with self.assertRaisesRegex(Refused, 'Pause before changing download settings'):
+            self.actions.download_types(choices)
+        self.assertEqual(self.state()['status'], 'running')
+        self.assertEqual(self.outstanding(), task)
+        self.assertEqual(account_ui.download_types(self.workspace), dict.fromkeys(TYPES, True))
+        download_control.request_stop(self.workspace.session, self.workspace.library)
 
         def stopped(_):
             self.assertEqual(account_ui.download_types(self.workspace), dict.fromkeys(TYPES, True))
@@ -187,13 +194,13 @@ class AccountUITests(unittest.TestCase):
 
         with patch.object(account_ui.time, 'sleep', side_effect=stopped):
             changed = self.registry.choose_download_types(LOCAL_OWNER, self.workspace.id, choices)
-        self.assertEqual((changed['status'], changed['download_types']), ('running', choices))
+        self.assertEqual((changed['status'], changed['download_types']), ('stopped', choices))
         self.assertEqual(saved.read_bytes(), b'existing archive')
         self.assertIsNone(self.outstanding())
         with Inventory(self.workspace.library, read_only=True) as inventory:
             self.assertEqual(inventory.pending(), [])
 
-    def test_unchecking_only_free_during_a_tapas_download_preserves_other_types_and_files(self):
+    def test_unchecking_only_free_after_pausing_tapas_preserves_other_types_and_files(self):
         (self.workspace.session/'site').write_text('tapas\n')
         task, _ = self.running_batch(access='tapas_free')
         saved = self.workspace.library/'kept.cbz'
@@ -205,17 +212,28 @@ class AccountUITests(unittest.TestCase):
                 {'id': '84', 'title': 'Rental', 'order': 3, 'access_state': 'tapas_limited'},
             ], 'fixture')
         choices = dict(bought=True, free=False, limited=True, unclassified=True)
+        download_control.request_stop(self.workspace.session, self.workspace.library)
         with patch.object(account_ui.time, 'sleep', side_effect=lambda _: self.cancelled_batch(task)):
             changed = self.actions.download_types(choices)
-        self.assertEqual((changed['status'], changed['download_types']), ('running', choices))
+        self.assertEqual((changed['status'], changed['download_types']), ('stopped', choices))
         self.assertEqual(saved.read_bytes(), b'existing archive')
         self.assertIsNone(self.outstanding())
         with Inventory(self.workspace.library, read_only=True) as inventory:
             self.assertEqual({row['id'] for row in inventory.pending()}, {'82', '83', '84'})
 
+    def test_type_changes_cannot_interrupt_an_automatic_retry(self):
+        task, _ = self.running_batch()
+        until = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        self.change("UPDATE state SET status='waiting', code='connection', wait_until=?", until)
+        with self.assertRaisesRegex(Refused, 'Pause before changing download settings'):
+            self.actions.download_types(dict(bought=True, free=False, limited=True, unclassified=True))
+        self.assertEqual(self.state()['wait_until'], until)
+        self.assertEqual(self.outstanding(), task)
+
     def test_failed_type_change_keeps_old_preferences_and_stays_paused(self):
         from comic_archive.download_selection import TYPES
         task, _ = self.running_batch()
+        download_control.request_stop(self.workspace.session, self.workspace.library)
         choices = dict(bought=True, free=False, limited=False, unclassified=False)
         with patch.object(account_ui, 'SPEED_CHANGE_WAIT_SECONDS', 0), self.assertRaises(ArchiveError):
             self.registry.choose_download_types(LOCAL_OWNER, self.workspace.id, choices)
@@ -672,6 +690,7 @@ class AccountUITests(unittest.TestCase):
         # with the step) and the step's request, with no downloader left to answer either.
         task,_=self.running_batch()
         self.end_worker()  # The downloader is gone; its lock went with it.
+        download_control.request_stop(self.workspace.session, self.workspace.library)
         choices=dict(bought=False,free=True,limited=False,unclassified=False)
         with patch.object(account_ui.time,'sleep',side_effect=AssertionError('waited for a downloader that is gone')):
             changed=self.registry.choose_download_types(LOCAL_OWNER,self.workspace.id,choices)

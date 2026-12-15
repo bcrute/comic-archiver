@@ -123,7 +123,8 @@ def change_download_types(workspace, value, *, closing, on_stop_requested=None):
         with Inventory(workspace.library) as inventory:
             save(inventory.db, value)
 
-    _change_setting(workspace, save_choices, closing=closing, selection=True, on_stop_requested=on_stop_requested)
+    _change_setting(workspace, save_choices, closing=closing, selection=True, require_paused=True,
+                    on_stop_requested=on_stop_requested)
 
 
 def change_comics(workspace, chosen, series_id=None, *, closing, on_stop_requested=None, episode_id=None):
@@ -165,7 +166,7 @@ def change_library_comics(base, chosen, provider=None, series_id=None, *, closin
     return applied
 
 
-def _change_setting(workspace, save_choice, *, closing, selection=False, on_stop_requested=None):
+def _change_setting(workspace, save_choice, *, closing, selection=False, require_paused=False, on_stop_requested=None):
     """on_stop_requested is called once the running step has been asked to stop, as for pause: the phone ends
     the page read its browser is in the middle of, which would otherwise outlast the wait."""
     from .errors import LibraryBusy, SpeedChangeError, DownloadSelectionChangeError
@@ -213,7 +214,8 @@ def _change_setting(workspace, save_choice, *, closing, selection=False, on_stop
 
     try:
         download_control.change_speed(workspace.session, workspace.library,
-                                      save, wait, lambda: not closing.is_set(), **({'selection': True} if selection else {}))
+                                      save, wait, lambda: not closing.is_set(), selection=selection,
+                                      require_paused=require_paused)
     except (LibraryBusy, SpeedChangeError, DownloadSelectionChangeError):
         raise
     except (ArchiveError, OSError, sqlite3.Error):

@@ -43,7 +43,9 @@ data class AppState(
     /** Each opened site's card, worded by the same model as the desktop's. */
     val siteCards: List<SiteCard> = emptyList(),
     val comicChoicesNotice: String? = null,
-)
+) {
+    val downloadActive get() = download is DownloadState.Planning || download is DownloadState.Running
+}
 
 /** The line under the support buttons: the desktop's own words, and whether it reports a failure. */
 data class SupportNote(val text: String, val failed: Boolean = false)

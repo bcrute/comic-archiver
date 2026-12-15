@@ -694,17 +694,17 @@ def _configure_settings(args):
                     raise ArchiveError("That speed is not available in this Android build.")
             types = download_selection.validate(args["download_types"]) if "download_types" in args else None
             interrupt = _interrupt_browser if _uses_browser(root) else None
-        # As on the desktop, a download that is saving is paused for the change and carries on after it. That
-        # can take a while, so only this site's own lock is held: the other sites go on answering.
+        # Reject active type changes before applying any other part of a combined request.
+        # Speed changes alone still pause and resume the download.
         with LibraryLock(workspace.session / ".account-ui"):
+            if types is not None:
+                account_ui.change_download_types(workspace, types, closing=_never_closing, on_stop_requested=interrupt)
             if "wifi_only" in args:
                 network.configure(workspace.library, args["wifi_only"])
             if "speed" in args and account_ui.status(workspace).get("status") == "running":
                 account_ui.change_speed(workspace, args["speed"], closing=_never_closing, on_stop_requested=interrupt)
             elif "speed" in args:
                 account_ui.choose_speed(workspace, args["speed"])
-            if types is not None:
-                account_ui.change_download_types(workspace, types, closing=_never_closing, on_stop_requested=interrupt)
         return _settings_value(root)
 
     return _core(configure)

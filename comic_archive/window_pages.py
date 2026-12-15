@@ -471,7 +471,7 @@ class SiteCard:
         choose_comics = menu.addAction(say('window.choose_comics_in_library'), lambda: pages.open_download_library(key))
         clear_list = menu.addAction(say('window.clear_episode_list'), lambda: pages.clear_episode_list(key))
         menu.addSeparator()
-        menu.addAction(say('window.download_settings'), lambda: pages.open_download_choices(key))
+        settings = menu.addAction(say('window.download_settings'), lambda: pages.open_download_choices(key))
 
         def update_download_menu():
             state = pages.of(key)
@@ -482,6 +482,8 @@ class SiteCard:
             for mode in (files, list_only):
                 mode.setEnabled(bool(state.workspace_id and not state.busy and not running))
                 mode.setToolTip(say('window.pause_this_provider_before_changing_its') if running else '')
+            settings.setEnabled(files.isEnabled())
+            settings.setToolTip(say('window.pause_before_changing_download_settings') if running else '')
             status = state.status or {}
             has_episodes = (dashboard_model.number(status.get('episode_count')) > 0
                             and not pages.library.is_list_cleared(key))
@@ -2125,7 +2127,7 @@ class Pages:
         """Episode types and extras; individual comics are selected on Library."""
         from .download_selection import DEFAULT_THOROUGH, HELP, LABELS, THOROUGH, TYPES
         state = self.of(key)
-        if state.busy:
+        if state.busy or (state.account or {}).get('status') == 'running':
             return
         dialog = self.q.QtWidgets.QDialog(self.widget)
         dialog.setWindowTitle(say('window.what_to_download_from', value=find_site(key).name))
@@ -2233,7 +2235,7 @@ class Pages:
 
     def download_types(self, value, key):
         state, actions = self.of(key), self.actions_for(key)
-        if state.busy:
+        if state.busy or (state.account or {}).get('status') == 'running':
             return
         state.message = dashboard_model.Message(say('window.applying_download_choices'))
 

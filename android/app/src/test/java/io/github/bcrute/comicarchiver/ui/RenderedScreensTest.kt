@@ -315,6 +315,28 @@ class RenderedScreensTest {
         assertEquals(0, controller.goCalls)
     }
 
+    @Test fun downloadMenuRequiresPauseBeforeChangingEpisodeTypes() {
+        show()
+        compose.onNodeWithText("Start").performScrollTo().performClick()
+        compose.onNodeWithTag("card-types-tapas").performScrollTo().performClick()
+        compose.onNodeWithText("Download settings…").assertIsNotEnabled()
+        compose.onNodeWithText("Pause before changing download settings.").assertExists()
+        assertTrue(controller.typeChanges.isEmpty())
+    }
+
+    @Test fun downloadPreferencesRequirePauseBeforeChangingEpisodeTypes() {
+        show()
+        compose.onNodeWithText("Start").performScrollTo().performClick()
+        preferences()
+        compose.onNodeWithContentDescription("Free").assertIsNotEnabled()
+        compose.onNodeWithText("Save choices").assertIsNotEnabled()
+        compose.onNodeWithTag("nav-saving").performClick()
+        compose.onNodeWithText("Pause").performScrollTo().performClick()
+        preferences()
+        compose.onNodeWithContentDescription("Free").assertIsEnabled()
+        assertTrue(controller.typeChanges.isEmpty())
+    }
+
     @Test fun aCardsEpisodeTypesAreChosenFromTheCardAndTheSignInPageTakesTheTabOnlyWhileOpen() {
         show()
         // The menu is drawn as one: an arrow beside its words, as the speed's has.

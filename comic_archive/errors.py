@@ -39,9 +39,13 @@ class SpeedChangeError(ArchiveError):
 
 
 class DownloadSelectionChangeError(ArchiveError):
-    """A controlled choice change failed without silently resuming excluded work."""
+    """A download choice change was refused or could not finish."""
     def __init__(self, reason):
         self.reason = reason
+        if reason == 'running':
+            from .messages import say
+            super().__init__(say('window.pause_before_changing_download_settings'))
+            return
         super().__init__('Download choices could not be changed. The download was not restarted. '
                          'Wait for it to stop, then try again.')
 

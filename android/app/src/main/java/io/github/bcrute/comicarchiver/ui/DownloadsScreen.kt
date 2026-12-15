@@ -266,7 +266,6 @@ private fun SiteCardView(
                         val enabled = when (key) {
                             "choose" -> card.hasEpisodes
                             "clear" -> card.hasList && card.action != CardAction.PAUSE
-                            "settings" -> true
                             else -> card.action != CardAction.PAUSE
                         }
                         val mode = key == "list" || key == "files"
@@ -274,6 +273,8 @@ private fun SiteCardView(
                         if (key == "choose" || key == "settings") HorizontalDivider()
                         DropdownMenuItem(text = { Column {
                             Text(label)
+                            if (key == "settings" && !enabled) Text(say("window.pause_before_changing_download_settings"),
+                                style = MaterialTheme.typography.bodySmall)
                             if (key == "choose" && !card.hasEpisodes) Text(say("window.select_episode_list_only_then_press"),
                                 style = MaterialTheme.typography.bodySmall)
                         } }, modifier = if (mode) Modifier.semantics { selected = currentMode } else Modifier,
