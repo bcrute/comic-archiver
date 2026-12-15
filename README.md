@@ -78,8 +78,9 @@ skips the site's Free Episodes list, and a series known only from that list is n
 checked or listed, which makes listing much shorter; with Limited unlocks unchecked as
 well, the Wait Until Free list is skipped the same way. A series you bought from, saved
 an episode of or picked yourself always stays. Choices are saved separately
-for each provider and never delete existing files. A running download pauses to
-apply a change, then continues; a paused download stays paused. Limited unlocks are
+for each provider and never delete existing files. Press **Pause** before changing
+episode types or extras during a scan or download. After saving, press **Start**
+or **Continue** when you're ready. Limited unlocks are
 existing grants only: the app never starts WUF timers, claims episodes, or buys
 anything. Unknown type keeps episodes whose provider labels are inconclusive
 eligible for the reader to check; deselecting it excludes those unknown types.
@@ -117,8 +118,7 @@ the extras later, then press **Start** or **Continue**. The app revisits recorde
 already-saved episodes for missing selected extras before downloading new
 episodes. Existing CBZ/EPUB files and previously saved extras are kept; comic
 pages are not downloaded again. Completed extras are remembered across restarts,
-so starting again does not keep fetching them. A running download pauses to
-apply a choice change and then continues; a paused download stays paused.
+so starting again does not keep fetching them.
 In 0.5.3, extras are collected only when an episode is first saved.
 
 Extras are stored separately from CBZ/EPUB files, under
@@ -161,8 +161,9 @@ in Library options.
 
 Unchecking keeps saved CBZ/EPUB files and extras. Episode-type and extras
 settings still apply to what you choose.
-A running download pauses to apply a choice and then continues; a paused one
-stays paused. When you're ready to download, go to **Dashboard** and choose
+Changing individual series or episodes in **Library** briefly pauses a running
+download, then resumes it. A paused download stays paused.
+When you're ready to download, go to **Dashboard** and choose
 **Start** or **Continue** for the provider.
 
 If you'd like a copy in the cloud as well, the app can also save to your own Backblaze B2 storage. Settings walks

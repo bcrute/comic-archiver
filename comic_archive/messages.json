@@ -815,7 +815,7 @@
  "notification.stop": "Stop",
  "notification.title": "Saving your library",
  "settings.a_running_download_pauses_to_apply": "A running download pauses to apply the change, then continues.",
- "settings.already_saved_files_are_kept_choices": "Already saved files are kept. Choices also apply on future runs. A running download pauses to apply changes, then continues.",
+ "settings.already_saved_files_are_kept_choices": "Already saved files are kept. Your choices apply when you start or continue.",
  "settings.also_save": "Also save",
  "settings.also_save_on_metered_and_mobile": "Also save on metered and mobile connections",
  "settings.appearance": "Appearance",

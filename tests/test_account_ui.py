@@ -225,7 +225,8 @@ class AccountUITests(unittest.TestCase):
         task, _ = self.running_batch()
         until = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
         self.change("UPDATE state SET status='waiting', code='connection', wait_until=?", until)
-        with self.assertRaisesRegex(Refused, 'Pause before changing download settings'):
+        with patch.object(account_ui, 'SPEED_CHANGE_WAIT_SECONDS', 0), \
+                self.assertRaisesRegex(Refused, 'Pause before changing download settings'):
             self.actions.download_types(dict(bought=True, free=False, limited=True, unclassified=True))
         self.assertEqual(self.state()['wait_until'], until)
         self.assertEqual(self.outstanding(), task)

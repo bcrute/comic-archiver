@@ -9872,6 +9872,14 @@
   "test": "test_library_recovery_refuses_the_same_folder_while_provider_storage_is_missing"
  },
  {
+  "id": "episode-types-bypass-pause-during-an-automatic-retry",
+  "source": "comic_archive/download_control.py",
+  "old": "if require_paused and value['status'] in ('running', 'waiting'):",
+  "new": "if require_paused and value['status'] == 'running':",
+  "test_file": "test_account_ui.py",
+  "test": "test_type_changes_cannot_interrupt_an_automatic_retry"
+ },
+ {
   "id": "tapas-keep-excluded-free-only-episodes",
   "source": "comic_archive/download_selection.py",
   "old": "if chosen['free']:\n        parts.append(free)",

@@ -1245,7 +1245,7 @@ class DefaultAppController(
                 return@withContext
             }
             val download = DownloadStatus.fromEnvelope(envelope)
-            // A speed or episode-type change pauses the download to apply it, then carries on: a
+            // A speed or individual series change pauses the download to apply it, then carries on: a
             // pause read while one was being made is the change's, not the end of the download.
             if (download == DownloadState.Paused("user") &&
                 (changing || _state.value.settingsBusy || changes != settingsChanges)) {
