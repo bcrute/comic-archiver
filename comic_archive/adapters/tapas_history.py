@@ -97,7 +97,25 @@ class HistoryRows(HTMLParser):
                 raise invalid('row_size', 'A history row exceeds the supported size.')
 
 
-def read_page(raw, index):
+def _before_round(transactions, round_started_at):
+    """Use the whole page, since a rendered link need not line up with one transaction."""
+    from ..inventory import observation_epoch
+    start = observation_epoch(round_started_at)
+    if start is None:
+        return False
+    for row in transactions:
+        created = row.get('created_date')
+        if not isinstance(created, str) or not re.fullmatch(
+                r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])', created):
+            return False
+        when = observation_epoch(created)
+        # Allow five minutes for clock skew between Tapas and the device.
+        if when is None or when >= start - 300:
+            return False
+    return True
+
+
+def read_page(raw, index, *, round_started_at=None):
     """Validate a server-indexed answer before its cursor or candidates are saved."""
     if not isinstance(raw, bytes) or len(raw) > LIMIT:
         raise invalid('response_size', 'History metadata exceeds the supported response size.')
@@ -160,4 +178,6 @@ def read_page(raw, index):
         ids = [row.get('id') if isinstance(row, dict) else None for row in transactions]
         if all(type(key) is int and key > 0 for key in ids) and len(set(ids)) == len(ids):
             result['transaction_fingerprint'] = hashlib.sha256(json.dumps(sorted(ids)).encode()).hexdigest()
+            if not result['unresolved_rows'] and _before_round(transactions, round_started_at):
+                result['predates_round'] = True
     return result

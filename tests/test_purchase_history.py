@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from comic_archive import download_control, purchase_history
+from comic_archive import download_control, purchase_history, tapas_catalog
 from comic_archive.errors import AuthenticationError, MetadataError, RunLimit
 from comic_archive.inventory import Inventory
 from comic_archive.adapters.tapas import TapasAdapter
@@ -41,6 +41,106 @@ class PurchaseHistoryTests(unittest.TestCase):
         inventory = Inventory(self.root)
         inventory.bind_account('synthetic-account')
         return inventory
+
+    started = '2025-05-01T12:00:00+00:00'
+
+    def checked_series(self, inventory, key='1', link=None, access='tapas_unlocked'):
+        inventory.begin_scan_cycle()
+        inventory.observe(key, 'Fixture', [dict(id=key+'0', title='Episode', order=1, access_state=access)], 'sync')
+        inventory.record_series_scan(key)
+        tapas_catalog.remember_list_link(inventory.db, self.started, link or self.first, key)
+
+    def old_page(self, *links):
+        return self.page(list(links or [self.first]), ['old'], boundary=True) | {'predates_round': True}
+
+    def test_dated_purchase_retains_verified_scan_and_provenance_across_restart(self):
+        self.adapter.purchase_history_page.return_value = self.old_page(self.first, self.older)
+        with self.store() as inventory:
+            self.checked_series(inventory)
+            self.checked_series(inventory, '2', self.older + '/info')
+            with self.assertLogs('comic_archive.download', 'INFO') as logs:
+                result = purchase_history.reconcile(self.adapter, inventory, self.started, lambda: None, links=1)
+            self.assertEqual(result['status'], 'pending')
+            self.assertIn('list_matches=1 series_checks_reused=1', ' '.join(logs.output))
+            self.assertNotIn(self.first, ' '.join(logs.output))
+        with self.store() as inventory:
+            result = purchase_history.reconcile(self.adapter, inventory, self.started, lambda: None, links=1)
+            self.assertEqual((result['status'], result['discovered'], result['series_added']), ('checked', 2, 0))
+            self.assertEqual(inventory.scan_candidates(all_series=True), [])
+            self.assertEqual(inventory.db.execute(
+                "SELECT COUNT(*) FROM series WHERE provenance LIKE '%transaction_history%'").fetchone()[0], 2)
+            self.assertEqual(len(inventory.pending()), 2)
+        self.adapter.purchase_history_page.assert_called_once()
+        self.adapter.purchase_series_identity.assert_not_called()
+
+    def test_recent_or_uncertain_history_reopens_a_previously_retained_series_once(self):
+        self.adapter.purchase_history_page.side_effect = [
+            self.page([self.first], ['old'], cursor=self.cursor) | {'predates_round': True},
+            self.page([self.first], ['recent'], index=1, cursor=self.cursor | {'index': 2}),
+            self.page([self.first], ['other'], index=2, boundary=True)]
+        with self.store() as inventory:
+            self.checked_series(inventory)
+            def step():
+                return purchase_history.reconcile(self.adapter, inventory, self.started, lambda: None, pages=1)
+            step()
+            self.assertEqual(inventory.scan_candidates(), [])
+            self.assertEqual(step()['discovered'], 1)
+            self.assertEqual([s['id'] for s in inventory.scan_candidates()], ['1'])
+            inventory.record_series_scan('1')
+            self.assertEqual(step()['links_processed'], 0)
+            self.assertEqual(inventory.scan_candidates(), [])
+            self.adapter.purchase_series_identity.assert_not_called()
+
+    def test_old_history_cannot_hide_missing_access_an_earlier_scan_or_a_gap(self):
+        for condition in ('free', 'expired', 'old_scan', 'old_access', 'gap', 'denied', 'retry', 'new_cycle'):
+            with self.subTest(condition=condition), tempfile.TemporaryDirectory() as folder, Inventory(folder) as inventory:
+                inventory.bind_account('synthetic-account')
+                self.checked_series(inventory, access='tapas_free' if condition == 'free' else 'tapas_unlocked')
+                if condition == 'expired':
+                    inventory.db.execute("INSERT INTO episode_expirations VALUES ('10','2025-01-01T00:00:00Z')")
+                if condition == 'old_scan':
+                    inventory.db.execute("UPDATE series_scans SET observed_at='2024-01-01T00:00:00Z'")
+                if condition == 'old_access':
+                    inventory.db.execute("UPDATE episodes SET observed_at='2024-01-01T00:00:00Z'")
+                if condition == 'gap':
+                    inventory.record_scan_gap('1', 1, 2)
+                if condition == 'denied':
+                    inventory.db.execute("UPDATE episodes SET status='unavailable', error_code='access_denied'")
+                if condition == 'new_cycle':
+                    inventory.db.execute("UPDATE settings SET value='2099-01-01T00:00:00Z' WHERE key='scan_cycle_started'")
+                self.adapter.purchase_history_page.return_value = self.old_page()
+                self.adapter.purchase_series_identity.reset_mock()
+                purchase_history.reconcile(self.adapter, inventory, self.started, lambda: None,
+                                           retry='a' * 24 if condition == 'retry' else None)
+                self.assertIsNone(inventory.db.execute('SELECT 1 FROM series_scans').fetchone())
+                if condition == 'retry':
+                    self.adapter.purchase_series_identity.assert_called_once_with(self.first)
+                    self.assertEqual(len(purchase_history.retry_series(inventory, list_only=True)), 1)
+                else:
+                    self.adapter.purchase_series_identity.assert_not_called()
+
+    def test_stale_or_conflicting_list_ids_use_the_normal_resolver(self):
+        for conflict in (True, False):
+            with self.subTest(conflict=conflict), tempfile.TemporaryDirectory() as folder, Inventory(folder) as inventory:
+                inventory.bind_account('synthetic-account')
+                self.checked_series(inventory)
+                tapas_catalog.remember_list_link(inventory.db, self.started if conflict else 'other', self.first, '2')
+                self.adapter.purchase_history_page.return_value = self.old_page()
+                self.adapter.purchase_series_identity.reset_mock()
+                purchase_history.reconcile(self.adapter, inventory, self.started, lambda: None)
+                self.adapter.purchase_series_identity.assert_called_once_with(self.first)
+                self.assertEqual([r['id'] for r in inventory.scan_candidates()], ['1'])
+
+    def test_upgraded_inbox_has_no_timing_evidence_for_pending_links(self):
+        with self.store() as inventory:
+            self.checked_series(inventory)
+            inventory.db.execute('CREATE TABLE purchase_history_links (binding TEXT NOT NULL, url TEXT NOT NULL, '
+                                 'resolved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(binding,url))')
+            inventory.db.execute("INSERT INTO purchase_history_links SELECT value,?,0 FROM settings WHERE key='account_binding'",
+                                 (self.first,))
+            self.adapter.purchase_history_page.return_value = self.old_page()
+            purchase_history.reconcile(self.adapter, inventory, self.started, lambda: None)
+            self.assertEqual([r['id'] for r in inventory.scan_candidates()], ['1'])
 
     def test_old_series_absent_from_lists_is_retained_across_workers(self):
         self.adapter.purchase_history_page.return_value = self.page([self.first], ['a'], cursor=self.cursor)
@@ -433,6 +533,42 @@ class PurchasePageTests(unittest.TestCase):
                 self.assertEqual(result['discovered'], 2 if changed else 1)
                 self.assertEqual(result['status'], 'partial' if changed else 'checked')
                 self.assertEqual(inv.db.execute('SELECT COUNT(*) FROM series').fetchone()[0], 2 if changed else 1)
+
+    def test_history_timing_requires_every_transaction_to_be_safely_before_start(self):
+        data = self.answer['data']
+        data['body'] = self.body * 2
+        start = '2025-05-01T12:00:00+00:00'
+        old = '2025-05-01T11:54:59Z'
+        for stamp, expected in [(old, True), ('2025-05-01T13:50:00+02:00', True),
+                                ('2025-05-01T11:55:00Z', False), ('2025-05-01T13:00:00+01:00', False),
+                                ('2025-05-02T00:00:00Z', False), ('2023-03-01T12:22:01', False),
+                                ('2024-02-31T00:00:00Z', False), ('bad', False), (None, False)]:
+            with self.subTest(stamp=stamp):
+                data['transactions'] = [dict(id=1, created_date=stamp), dict(id=2, created_date=old)]
+                page = self.adapter.purchase_history_page(round_started_at=start)
+                self.assertEqual(page.get('predates_round', False), expected)
+                self.assertNotIn(old, repr(page))
+        self.assertNotIn('predates_round', self.adapter.purchase_history_page(round_started_at='round'))
+        for rows in [[dict(id=1, created_date=old)], [dict(id=1, created_date=old)] * 2,
+                     [dict(id=1), dict(id=2, created_date=old)]]:
+            data['transactions'] = rows
+            self.assertNotIn('predates_round', self.adapter.purchase_history_page(round_started_at=start))
+
+    def test_indexed_history_reuses_current_list_and_confirmed_unlock_without_network_lookup(self):
+        self.answer['data'].update(transactions=[dict(id=1, created_date='2023-03-01T12:22:01Z')],
+                                   pagination={'index': 0, 'has_next': False})
+        start = '2025-05-01T12:00:00Z'
+        with tempfile.TemporaryDirectory() as folder, Inventory(folder) as inventory:
+            inventory.bind_account('synthetic-account')
+            inventory.begin_scan_cycle()
+            inventory.observe('2', 'Older', [dict(id='12', title='One', order=1, access_state='tapas_unlocked')], 'sync')
+            inventory.record_series_scan('2')
+            tapas_catalog.remember_list_link(inventory.db, start, 'https://tapas.io/series/older/info', '2')
+            result = purchase_history.reconcile(self.adapter, inventory, start, lambda: None)
+            self.assertEqual(result['status'], 'checked')
+            self.assertEqual(inventory.scan_candidates(), [])
+            self.http.transport.get.assert_called_once()
+            self.http.series_identity.assert_not_called()
 
     def test_indexed_api_uses_normal_read_transport_and_retains_no_financial_details(self):
         page = self.adapter.purchase_history_page()

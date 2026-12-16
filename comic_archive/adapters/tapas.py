@@ -986,8 +986,9 @@ class TapasAdapter:
             self.page.remove_listener('response',observation.on_response)
 
     supports_history_replay = True
+    supports_history_timing = True
 
-    def purchase_history_page(self, cursor=None, *, on_replay=None):
+    def purchase_history_page(self, cursor=None, *, on_replay=None, round_started_at=None):
         """Read the indexed, read-only endpoint used by the normal history pager."""
         from .tapas_history import read_page
         from ..purchase_history import continuation_url
@@ -1006,7 +1007,8 @@ class TapasAdapter:
             for current in range(start, index + 1):
                 url = continuation_url(first | {'index': current})
                 try:
-                    page = read_page(http.transport.get(url, max_bytes=4 * 1024 * 1024), current)
+                    page = read_page(http.transport.get(url, max_bytes=4 * 1024 * 1024), current,
+                                     round_started_at=round_started_at)
                 except ArchiveError as error:
                     error.history_request_page = current
                     error.history_replayed = replay
@@ -1033,7 +1035,7 @@ class TapasAdapter:
         """The site's own pager is read from its responses' contents, which the built-in engine does not hand over."""
         return getattr(getattr(self, 'page', None), 'navigation_bodies', True) is not False
 
-    def purchase_history_browser_page(self, cursor, *, on_replay=None):
+    def purchase_history_browser_page(self, cursor, *, on_replay=None, round_started_at=None):
         """Try the site's Older control when indexed reads return the wrong page twice."""
         from ..purchase_history import continuation_url
         from .tapas_history import read_page
@@ -1085,7 +1087,7 @@ class TapasAdapter:
                 answer = observation.library_values.get(path)
                 if not advanced or status != 200 or answer is None:
                     return None
-                result = read_page(json.dumps(answer).encode(), current)
+                result = read_page(json.dumps(answer).encode(), current, round_started_at=round_started_at)
                 if current == index:
                     self._history_walked = current
                     return result

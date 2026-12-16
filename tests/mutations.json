@@ -1,5 +1,93 @@
 [
  {
+  "id": "history-old-uses-one-date",
+  "source": "comic_archive/adapters/tapas_history.py",
+  "old": "for row in transactions:\n        created",
+  "new": "for row in transactions[-1:]:\n        created",
+  "test_file": "test_purchase_history.py",
+  "test": "test_history_timing_requires_every_transaction_to_be_safely_before_start"
+ },
+ {
+  "id": "history-old-ignores-clock-skew",
+  "source": "comic_archive/adapters/tapas_history.py",
+  "old": "when >= start - 300",
+  "new": "when >= start",
+  "test_file": "test_purchase_history.py",
+  "test": "test_history_timing_requires_every_transaction_to_be_safely_before_start"
+ },
+ {
+  "id": "history-old-forgets-start",
+  "source": "comic_archive/adapters/tapas.py",
+  "old": "round_started_at=round_started_at)\n                except ArchiveError",
+  "new": "round_started_at=None)\n                except ArchiveError",
+  "test_file": "test_purchase_history.py",
+  "test": "test_indexed_history_reuses_current_list_and_confirmed_unlock_without_network_lookup"
+ },
+ {
+  "id": "history-old-reuses-stale-id",
+  "source": "comic_archive/tapas_catalog.py",
+  "old": "WHERE m.url=? AND m.round_id=?",
+  "new": "WHERE m.url=? AND ? IS NOT NULL",
+  "test_file": "test_purchase_history.py",
+  "test": "test_stale_or_conflicting_list_ids_use_the_normal_resolver"
+ },
+ {
+  "id": "history-old-ignores-gap",
+  "source": "comic_archive/purchase_history.py",
+  "old": "WHERE g.series_id=sc.series_id)\"\"\", (key,)).fetchone()",
+  "new": "WHERE 0)\"\"\", (key,)).fetchone()",
+  "test_file": "test_purchase_history.py",
+  "test": "test_old_history_cannot_hide_missing_access_an_earlier_scan_or_a_gap"
+ },
+ {
+  "id": "history-old-trusts-free",
+  "source": "comic_archive/purchase_history.py",
+  "old": "e.access_state='tapas_unlocked'",
+  "new": "e.access_state IN ('tapas_unlocked','tapas_free')",
+  "test_file": "test_purchase_history.py",
+  "test": "test_old_history_cannot_hide_missing_access_an_earlier_scan_or_a_gap"
+ },
+ {
+  "id": "history-old-accepts-expiring",
+  "source": "comic_archive/purchase_history.py",
+  "old": "AND NOT EXISTS (SELECT 1 FROM episode_expirations x WHERE x.episode_id=e.id)",
+  "new": "AND 1",
+  "test_file": "test_purchase_history.py",
+  "test": "test_old_history_cannot_hide_missing_access_an_earlier_scan_or_a_gap"
+ },
+ {
+  "id": "history-old-reuses-earlier-scan",
+  "source": "comic_archive/purchase_history.py",
+  "old": "since = max(start, cycle)",
+  "new": "since = start",
+  "test_file": "test_purchase_history.py",
+  "test": "test_old_history_cannot_hide_missing_access_an_earlier_scan_or_a_gap"
+ },
+ {
+  "id": "history-old-reuses-explicit-retry",
+  "source": "comic_archive/purchase_history.py",
+  "old": "match = None if retry else tapas_catalog",
+  "new": "match = None if False else tapas_catalog",
+  "test_file": "test_purchase_history.py",
+  "test": "test_old_history_cannot_hide_missing_access_an_earlier_scan_or_a_gap"
+ },
+ {
+  "id": "history-old-rechecks-on-restart",
+  "source": "comic_archive/purchase_history.py",
+  "old": "[(account, url, int(predates_round)) for account, url in rows]",
+  "new": "[(account, url, 0) for account, url in rows]",
+  "test_file": "test_purchase_history.py",
+  "test": "test_dated_purchase_retains_verified_scan_and_provenance_across_restart"
+ },
+ {
+  "id": "history-old-ignores-later-purchase",
+  "source": "comic_archive/purchase_history.py",
+  "old": "if not predates_round:\n        # A later page",
+  "new": "if False:\n        # A later page",
+  "test_file": "test_purchase_history.py",
+  "test": "test_recent_or_uncertain_history_reopens_a_previously_retained_series_once"
+ },
+ {
   "id": "series-batch-checks-every-series",
   "source": "comic_archive/jobs.py",
   "old": "scan_series(inventory, budget, run_id, candidates, adapter.inspect_batch_series)",
@@ -9890,7 +9978,7 @@
  {
   "id": "comic-upgrade-worker-not-replaced",
   "source": "comic_archive/worker.py",
-  "old": "WORKER_VERSION = 90",
+  "old": "WORKER_VERSION = 91",
   "new": "WORKER_VERSION = 82",
   "test_file": "test_app_runtime.py",
   "test": "test_a_running_054_worker_is_replaced_before_it_can_ignore_comic_choices"

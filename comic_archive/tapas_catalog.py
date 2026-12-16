@@ -109,6 +109,19 @@ def remember_list_link(db, round_id, url, key):
                    'THEN excluded.series_id END, round_id=excluded.round_id', (url, round_id, key))
 
 
+def current_list_identity(db, round_id, url):
+    """Reuse only an unambiguous link from this round's signed-in lists."""
+    url = url.removesuffix('/info')
+    match = SERIES.fullmatch(url)
+    if not match or match[1].isdigit():
+        return None
+    row = db.execute('SELECT s.id, s.title FROM catalog_list_matches m JOIN series s ON s.id=m.series_id '
+                     'WHERE m.url=? AND m.round_id=?', (url, round_id)).fetchone()
+    if row and observed_id(row[0]) and row[1].strip():
+        return {'source_series_id': row[0], 'title': row[1]}
+    return None
+
+
 def account_candidates(inventory, round_id, all_series):
     """Finish the account's known series before following unassociated catalog URLs."""
     row = inventory.db.execute("SELECT value FROM settings WHERE key='catalog_account_checked'").fetchone()

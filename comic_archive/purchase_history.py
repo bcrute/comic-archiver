@@ -9,7 +9,7 @@ import logging
 import re
 
 from .errors import AuthenticationError, MetadataError, NetworkUnavailable
-from .inventory import timestamp
+from .inventory import observation_epoch, timestamp
 from .models import ArchiveError
 
 KEY = 'purchase_history_v1'
@@ -119,6 +119,8 @@ def _unverified_page(value, reason, error=None):
 
 def _read_history_page(adapter, value, on_replay):
     options = {'on_replay': on_replay} if getattr(adapter, 'supports_history_replay', False) is True else {}
+    if getattr(adapter, 'supports_history_timing', False) is True:
+        options['round_started_at'] = value['round']
     try:
         return adapter.purchase_history_page(value['cursor'], **options)
     except MetadataError as error:
@@ -216,6 +218,46 @@ def prepare_retry(inventory, token, round_id, value, binding):
 
 
 
+def _checked_unlock(db, key, round_id):
+    """Only a completed check with permanent access in this same scan can stand."""
+    start = observation_epoch(round_id)
+    if start is None:
+        return False
+    row = db.execute("""SELECT sc.observed_at, cycle.value FROM series_scans sc
+        JOIN settings cycle ON cycle.key='scan_cycle_started'
+        WHERE sc.series_id=? AND NOT EXISTS
+        (SELECT 1 FROM series_scan_gaps g WHERE g.series_id=sc.series_id)""", (key,)).fetchone()
+    if not row:
+        return False
+    checked, cycle = map(observation_epoch, row)
+    if checked is None or cycle is None:
+        return False
+    since = max(start, cycle)
+    if checked < since:
+        return False
+    unlocks = db.execute("""SELECT e.observed_at FROM episodes e
+        WHERE e.series_id=? AND e.access_state='tapas_unlocked' AND e.status IN ('queued','archived')
+        AND NOT EXISTS (SELECT 1 FROM episode_expirations x WHERE x.episode_id=e.id)""", (key,))
+    return any(when is not None and since <= when <= checked
+               for when in (observation_epoch(r[0]) for r in unlocks))
+
+
+def _enqueue_links(db, binding, urls, predates_round=False):
+    # The inbox survives a restart. Keep one decision bit, never transaction dates.
+    rows = [(binding, url) for url in urls]
+    if not rows:
+        return 0
+    inserted = db.executemany(
+        'INSERT OR IGNORE INTO purchase_history_links(binding,url,predates_round) VALUES (?,?,?)',
+        [(account, url, int(predates_round)) for account, url in rows]).rowcount
+    if not predates_round:
+        # A later page can name the same series with a newer or undated purchase.
+        # Reopen only a shortcut taken on earlier evidence, once per matching link.
+        db.executemany('UPDATE purchase_history_links SET resolved=0,predates_round=0 '
+                       'WHERE binding=? AND url=? AND predates_round=1', rows)
+    return inserted
+
+
 def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=None):
     """Commit each page before resolving its links; a fresh worker can resume it.
 
@@ -231,13 +273,20 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
         raise AuthenticationError('Purchase history requires a library bound to the signed-in account.')
     inventory.db.executescript('''CREATE TABLE IF NOT EXISTS purchase_history_links (
         binding TEXT NOT NULL, url TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY(binding,url));
+        predates_round INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(binding,url));
         CREATE INDEX IF NOT EXISTS purchase_history_inbox ON purchase_history_links(binding,resolved,url);
         CREATE TABLE IF NOT EXISTS purchase_history_pages (
         round_id TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(round_id,fingerprint));''')
+    from . import tapas_catalog
+    tapas_catalog.list_matches_table(inventory.db)
+    if 'predates_round' not in {row[1] for row in inventory.db.execute('PRAGMA table_info(purchase_history_links)')}:
+        inventory.db.execute('ALTER TABLE purchase_history_links ADD COLUMN predates_round INTEGER NOT NULL DEFAULT 0')
     value = state(inventory)
     if value and value.get('binding') != binding[0]:
         raise AuthenticationError('Purchase-history progress belongs to another account.')
+    if value.get('round') != round_id:
+        inventory.db.execute('UPDATE purchase_history_links SET predates_round=0 WHERE binding=? AND predates_round=1',
+                             (binding[0],))
     if retry:
         value = prepare_retry(inventory, retry, round_id, value, binding[0])
     if value.get('round') != round_id:
@@ -258,16 +307,17 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
         save(inventory, value)
         LOG.info('purchase history: status=partial code=history_reader_unavailable')
         return summary(inventory) | {'pages_read': 0, 'series_added': 0}
-    pages_read = added = processed = 0
+    pages_read = added = processed = reused = retained = 0
 
     def resolve():
-        nonlocal added, processed
-        rows = inventory.db.execute('SELECT url FROM purchase_history_links WHERE binding=? AND resolved=0 LIMIT ?',
+        nonlocal added, processed, reused, retained
+        rows = inventory.db.execute('SELECT url,predates_round FROM purchase_history_links WHERE binding=? AND resolved=0 LIMIT ?',
                                     (binding[0], links)).fetchall()
-        for row in rows:
+        for url, predates_round in rows:
             check()
+            match = None if retry else tapas_catalog.current_list_identity(inventory.db, round_id, url)
             try:
-                identity = adapter.purchase_series_identity(row[0])
+                identity = match or adapter.purchase_series_identity(url)
             except ArchiveError as error:
                 if not isinstance(error, MetadataError) and getattr(error, 'source_http_status', None) not in {404, 410}:
                     raise
@@ -275,20 +325,23 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
                 identity = None
             if identity is None:
                 inventory.db.execute('UPDATE purchase_history_links SET resolved=-1 WHERE binding=? AND url=?',
-                                     (binding[0], row[0]))
+                                     (binding[0], url))
             else:
                 key, title = identity.get('source_series_id'), identity.get('title')
                 if not isinstance(key, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', key) or not isinstance(title, str):
                     raise MetadataError('Purchase history returned an invalid series association.')
                 known = inventory.db.execute('SELECT 1 FROM series WHERE id=?', (key,)).fetchone()
                 inventory.observe(key, title, [], 'transaction_history')
-                # A newly associated purchase can arrive after this series was
-                # checked. Reconcile it once; previously resolved links skip it.
+                reused += int(match is not None)
+                keep = match is not None and predates_round == 1 and _checked_unlock(inventory.db, key, round_id)
                 if retry:
                     inventory.db.execute('INSERT INTO history_retry_series(id) VALUES (?) ON CONFLICT(id) DO UPDATE SET checked=0', (key,))
-                inventory.db.execute('DELETE FROM series_scans WHERE series_id=?', (key,))
-                inventory.db.execute('UPDATE purchase_history_links SET resolved=1 WHERE binding=? AND url=?',
-                                     (binding[0], row[0]))
+                if keep:
+                    retained += 1
+                else:
+                    inventory.db.execute('DELETE FROM series_scans WHERE series_id=?', (key,))
+                inventory.db.execute('UPDATE purchase_history_links SET resolved=1,predates_round=? WHERE binding=? AND url=?',
+                                     (int(keep), binding[0], url))
                 added += int(known is None)
             inventory.db.commit()
             processed += 1
@@ -312,9 +365,8 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
         value['history_gap_seen'] = True
         _record_failure(value, 'history_shifted')
         value['last_failure'].update(request_page_index=index, pager_replayed=True)
-        value['discovered'] += inventory.db.executemany(
-            'INSERT OR IGNORE INTO purchase_history_links(binding,url) VALUES (?,?)',
-            [(binding[0], url) for url in page['links'] if LINK.fullmatch(url)]).rowcount
+        value['discovered'] += _enqueue_links(inventory.db, binding[0],
+                                             (url for url in page['links'] if LINK.fullmatch(url)))
         save(inventory, value)
         if page['next_cursor'] is None:
             raise MetadataError('The purchase history ended before the saved position.')
@@ -433,8 +485,8 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
             inventory.db.execute('INSERT INTO purchase_history_pages VALUES (?,?)', (round_id, fingerprint))
             if receipt:
                 inventory.db.execute('INSERT OR IGNORE INTO purchase_history_pages VALUES (?,?)', (round_id, receipt))
-            inserted = inventory.db.executemany('INSERT OR IGNORE INTO purchase_history_links(binding,url) VALUES (?,?)',
-                                                [(binding[0], url) for url in found]).rowcount
+            inserted = _enqueue_links(inventory.db, binding[0], found,
+                                      predates_round=not retry and page.get('predates_round') is True)
             if page.get('boundary_verified') is not True and cursor is None:
                 _record_failure(value, 'continuation_unverified')
             value.update(status='pending', code=None, cursor=cursor, pages=value['pages'] + 1)
@@ -474,6 +526,9 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
         value.update(status='partial', code='history_association_unresolved')
     value['checked_at'] = timestamp()
     save(inventory, value)
+    if processed:
+        LOG.info('purchase history: links_processed=%d list_matches=%d series_checks_reused=%d',
+                 processed, reused, retained)
     if replayed:
         LOG.info('purchase history: replayed_pages=%d changed_pages=%d', replayed, changed)
     LOG.info('purchase history: status=%s code=%s pages=%s new_pages=%s links=%s unresolved=%s new_series=%s',
