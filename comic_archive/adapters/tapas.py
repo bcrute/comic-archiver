@@ -520,8 +520,9 @@ class TapasAdapter:
     def inspect_series(self, key, strict_order=True, comic_only=False):
         return self.automatic_adapter().inspect_series(key, strict_order=strict_order,comic_only=comic_only)
 
-    def inspect_batch_series(self, key, *, strict_order, comic_only=False):
-        return self.automatic_adapter().inspect_batch_series(key, strict_order=strict_order,comic_only=comic_only)
+    def inspect_batch_series(self, key, *, strict_order, comic_only=False, use_list_title=False):
+        return self.automatic_adapter().inspect_batch_series(key, strict_order=strict_order, comic_only=comic_only,
+                                                            use_list_title=use_list_title)
 
     supports_series_seed=True
     supports_library_checkpoint=True

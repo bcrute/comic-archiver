@@ -19,6 +19,7 @@ from .models import ArchiveError
 from .cancellation import RunCancellation, RunCancelled
 from .support_log import describe
 from .adapters.pagination import EpisodeCountMismatch
+from .adapters.tapas_http import capture_headers
 
 
 # A verified series batch can open the next task only during a short worker handover.
@@ -379,7 +380,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
 
         boundary = getattr(adapter, 'batch_boundary', None) if _pipeline else None
         try:
-            with boundary() if callable(boundary) else nullcontext():
+            with capture_headers(), boundary() if callable(boundary) else nullcontext():
                 budget.enter_phase('authentication')
                 job_progress(output,run_id,phase='authentication')
                 from .task_cancellation import started_stop_requested
@@ -803,10 +804,8 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
     reading_lists = []
     purchase_check = {}
     history_skipped = []
-    def refresh_inventory(inventory, budget, run_id):
+    def reconcile_history(inventory, budget, run_id):
         from . import series_scope
-        if isinstance(provider, sites.Site):
-            series_scope.remember_site(inventory.db, provider)
         if history_round is not None:
             budget.enter_phase('history')
             from .purchase_history import reconcile
@@ -824,6 +823,17 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                     raise
                 logging.getLogger('comic_archive.download').info('purchase history: read=skipped http=%s', status)
                 history_skipped.append(error)
+
+    def refresh_inventory(inventory, budget, run_id):
+        from . import series_scope
+        if isinstance(provider, sites.Site):
+            series_scope.remember_site(inventory.db, provider)
+        # Give the first history page the same exact card matches as later pages.
+        # Catalog scheduling still needs the history checkpoint before it picks work.
+        lists_first = (refresh_lists and 'subscribed' in categories
+                       and 'public_catalog' not in categories and not history_retry)
+        if not lists_first:
+            reconcile_history(inventory, budget, run_id)
         if include_history:
             budget.enter_phase('history')
             budget.check()
@@ -954,6 +964,8 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                                   'boundary_observed': library.get('boundary_observed') is True,
                                   'complete': complete,
                                   'observed_series_count': len(observed)})
+        if lists_first:
+            reconcile_history(inventory, budget, run_id)
         budget.enter_phase('series')
         if history_retry:
             from .purchase_history import retry_series
@@ -974,6 +986,11 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             inventory.finish_scan_cycle(all_series=all_series)
 
     def scan_series(inventory, budget, run_id, candidates, inspect):
+        from . import tapas_catalog
+        log = logging.getLogger('comic_archive.download')
+        seeds = getattr(adapter, 'supports_series_seed', False) is True
+        use_cards = batched and seeds and history_round and not history_retry and provider == sites.DEFAULT
+        reused_headers = 0
         set_aside_streak = []
         def series_checkpoint(series_id, held=False):
             if history_retry:
@@ -996,7 +1013,6 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                     scan_counts['held_series_checks'])
             return ready
         def set_aside(series_id, error):
-            log = logging.getLogger('comic_archive.download')
             if stops_the_step(error):
                 log.info('series check stopped: series=%s error=%s', series_id, type(error).__name__)
                 raise error
@@ -1023,10 +1039,14 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             check_started = time.monotonic()
             job_progress(inventory.root,run_id,phase='scan',series_id=series['id'],**scan_counts)
             try:
-                if getattr(adapter, 'supports_series_seed', False) is True:
+                if seeds and series['title'].strip():
                     adapter.seed_series(series['id'], series['title'])
                 extra={'comic_only':True} if (getattr(adapter,'supports_comic_series_classification',False) is True
                         and getattr(adapter,'supports_novels',False) is not True) else {}
+                if (use_cards and not extra
+                        and tapas_catalog.has_list_identity(inventory.db, history_round, series['id'], series['title'])):
+                    extra['use_list_title'] = True
+                    reused_headers += 1
                 inspected = inspect(series["id"], strict_order=False,**extra)
             except EpisodeCountMismatch as error:
                 if error.series_id!=series['id']:
@@ -1078,6 +1098,9 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             series_checkpoint(series['id'])
             if download_ready():
                 break
+
+        if reused_headers:
+            log.info('series batch: list_headers_reused=%s', reused_headers)
 
     def refresh(inventory, budget, run_id):
         # Establish the persistent cycle before list pagination can exhaust

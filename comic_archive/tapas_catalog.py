@@ -92,6 +92,15 @@ def shelf(read, source, page):
 def list_matches_table(db):
     db.execute('CREATE TABLE IF NOT EXISTS catalog_list_matches '
                '(url TEXT PRIMARY KEY, round_id TEXT NOT NULL, series_id TEXT)')
+    db.execute('CREATE INDEX IF NOT EXISTS catalog_list_series ON catalog_list_matches(round_id,series_id)')
+
+
+def has_list_identity(db, round_id, key, title):
+    """Only a single current card can replace the series header. Card text is clipped at 200."""
+    if not title.strip() or len(title) >= 200:
+        return False
+    return db.execute('SELECT count(*) FROM catalog_list_matches WHERE round_id=? AND series_id=?',
+                      (round_id, key)).fetchone()[0] == 1
 
 
 def remember_list_link(db, round_id, url, key):

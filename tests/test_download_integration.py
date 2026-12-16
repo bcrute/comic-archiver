@@ -158,6 +158,94 @@ class DownloadIntegrationTests(unittest.TestCase):
     def account_reads(self):
         return self.adapter.transport.calls.count(('tapas.io', '/who-am-i'))
 
+    def test_first_history_page_uses_cards_before_resolving_unmatched_links(self):
+        from unittest.mock import Mock
+        url = 'https://tapas.io/series/'
+        self.adapter.inspect_library = lambda category: dict(
+            authenticated=True, membership_verified=True, scope=category, complete=True, boundary_observed=True,
+            series=[dict(source_series_id='42', title='Comic', source_url=url+'comic/info')])
+        self.adapter.purchase_history_page = lambda cursor: dict(
+            authenticated=True, scope_verified=True, links=[url+'comic', url+'novel'], record_ids=['one', 'two'],
+            page_identity='index:0', next_cursor=None, boundary_verified=True)
+        self.adapter.purchase_series_identity = Mock(return_value=dict(source_series_id='43', title='Novel'))
+        result = sync(self.adapter, self.library, categories=['subscribed'], scan_only=True,
+                      history_round='this-round', scan_limit=1)
+        self.adapter.purchase_series_identity.assert_called_once_with(url+'novel')
+        self.assertEqual(result['refresh']['purchase_history']['status'], 'checked')
+        with Inventory(self.library, read_only=True) as inv:
+            self.assertEqual({r[0] for r in inv.db.execute('SELECT id FROM series')}, {'42', '43'})
+
+    def test_only_unambiguous_current_list_cards_skip_headers(self):
+        from comic_archive.tapas_catalog import remember_list_link
+        url = 'https://tapas.io/series/'
+        self.seed_batch()
+        with Inventory(self.library) as inv:
+            remember_list_link(inv.db, 'now', url+'comic', '42')
+            remember_list_link(inv.db, 'now', url+'novel', '43')
+        def read():
+            self.adapter.transport.calls.clear()
+            result = sync(self.adapter, self.library, scan_only=True, refresh_lists=False, scan_limit=10,
+                          history_round='now', all_series=True)
+            self.assertEqual(result['refresh']['successful_series_checks'], 2)
+            self.assertEqual(result['inventory']['episode_count'], 5)
+            calls = [p for _, p in self.adapter.transport.calls]
+            self.assertEqual(calls.count('/who-am-i'), 2)
+            self.assertCountEqual([p for p in calls if p.endswith('/episodes')],
+                                  ['/series/42/episodes', '/series/43/episodes'])
+            return [p for p in calls if p in ('/series/42', '/series/43')]
+        self.assertEqual(read(), [])
+        with Inventory(self.library) as inv:
+            remember_list_link(inv.db, 'old', url+'comic', '42')
+            remember_list_link(inv.db, 'now', url+'other', '43')
+            inv.restart_scan_cycle()
+        self.assertCountEqual(read(), ['/series/42', '/series/43'])
+        with Inventory(self.library) as inv:
+            remember_list_link(inv.db, 'now', url+'comic', '42')
+            remember_list_link(inv.db, 'now', url+'comic', '99')
+            inv.db.execute("DELETE FROM catalog_list_matches WHERE url=?", (url+'other',))
+            inv.observe('43', 'T'*200, [], 'subscribed')
+            inv.restart_scan_cycle()
+        self.assertCountEqual(read(), ['/series/42', '/series/43'])
+
+    def test_download_reuses_only_the_series_header_and_expires_it_after_the_batch(self):
+        from comic_archive.jobs import archive_discovered
+        self.seed_batch()
+        self.scan()
+        self.adapter.transport.calls.clear()
+        with patch('builtins.print'), self.assertLogs('comic_archive.download', 'INFO') as logged:
+            result = archive_discovered(self.adapter, self.library)
+        self.assertEqual(set(result['archived_episode_ids']), {'81', '82', '91'})
+        calls = [p for _, p in self.adapter.transport.calls]
+        self.assertEqual(calls.count('/series/42'), 1)
+        self.assertEqual(calls.count('/series/43'), 1)
+        self.assertIn('series_headers_reused=1', ' '.join(logged.output))
+        for key in ('81', '82', '91'):
+            self.assertEqual(calls.count('/episode/'+key+'/info'), 1)
+            self.assertEqual(calls.count('/episode/'+key), 1)
+        self.adapter.capture_automatic(self.adapter.episode_url('81'))
+        self.assertEqual(self.adapter.transport.calls.count(('tapas.io', '/series/42')), 2)
+
+    def test_lookahead_reuses_headers_but_still_detects_revocation_and_batch_change(self):
+        from comic_archive.adapters.tapas_http import capture_headers
+        from comic_archive.pipeline import MetadataPipeline
+        transport = self.adapter.transport
+        transport.close = lambda: None
+        with MetadataPipeline(lambda: self.adapter, None) as pipeline:
+            pipeline.expected_account_id = '11'
+            first, second = map(pipeline.episode_url, ('81', '82'))
+            with capture_headers(), pipeline.batch_boundary():
+                pipeline.capture_automatic(first)
+                pipeline.prefetch_episode(second)
+                pipeline.capture_automatic(second)
+                transport.revoked.add('82')
+                with self.assertRaises(AccessDenied):
+                    pipeline.capture_automatic(second)
+            self.assertEqual(transport.calls.count(('tapas.io', '/series/42')), 1)
+            self.assertEqual(transport.calls.count(('tapas.io', '/episode/82')), 2)
+            with capture_headers(), pipeline.batch_boundary():
+                pipeline.capture_automatic(first)
+            self.assertEqual(transport.calls.count(('tapas.io', '/series/42')), 2)
+
     def test_series_batch_checks_at_start_and_before_commit_then_shares_the_boundary(self):
         self.seed_batch()
         self.scan()

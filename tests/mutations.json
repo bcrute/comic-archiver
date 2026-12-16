@@ -1,5 +1,77 @@
 [
  {
+  "id": "list-before-history",
+  "source": "comic_archive/jobs.py",
+  "old": "lists_first = (refresh_lists",
+  "new": "lists_first = (False and refresh_lists",
+  "test_file": "test_download_integration.py",
+  "test": "test_first_history_page_uses_cards_before_resolving_unmatched_links"
+ },
+ {
+  "id": "list-header-stale",
+  "source": "comic_archive/tapas_catalog.py",
+  "old": "catalog_list_matches WHERE round_id=? AND series_id=?",
+  "new": "catalog_list_matches WHERE ? IS NOT NULL AND series_id=?",
+  "test_file": "test_download_integration.py",
+  "test": "test_only_unambiguous_current_list_cards_skip_headers"
+ },
+ {
+  "id": "list-header-ambiguous",
+  "source": "comic_archive/tapas_catalog.py",
+  "old": "(round_id, key)).fetchone()[0] == 1",
+  "new": "(round_id, key)).fetchone()[0] >= 1",
+  "test_file": "test_download_integration.py",
+  "test": "test_only_unambiguous_current_list_cards_skip_headers"
+ },
+ {
+  "id": "list-header-truncated",
+  "source": "comic_archive/tapas_catalog.py",
+  "old": "or len(title) >= 200",
+  "new": "or len(title) > 200",
+  "test_file": "test_download_integration.py",
+  "test": "test_only_unambiguous_current_list_cards_skip_headers"
+ },
+ {
+  "id": "list-header-skips-classification",
+  "source": "comic_archive/adapters/tapas_http.py",
+  "old": "if use_list_title and not comic_only",
+  "new": "if use_list_title",
+  "test_file": "test_tapas_http.py",
+  "test": "test_direct_list_check_preserves_pagination_errors_and_comic_only_classification"
+ },
+ {
+  "id": "capture-header-wrong-account",
+  "source": "comic_archive/adapters/tapas_http.py",
+  "old": "cache_key = (self.expected_account_id, platform_id)",
+  "new": "cache_key = (None, platform_id)",
+  "test_file": "test_tapas_http.py",
+  "test": "test_capture_headers_are_scoped_to_the_verified_account_and_batch"
+ },
+ {
+  "id": "capture-header-stale-refresh",
+  "source": "comic_archive/adapters/tapas_http.py",
+  "old": "if self.expected_account_id and series_id is None else None",
+  "new": "if self.expected_account_id else None",
+  "test_file": "test_tapas_http.py",
+  "test": "test_capture_headers_are_scoped_to_the_verified_account_and_batch"
+ },
+ {
+  "id": "capture-header-lookahead",
+  "source": "comic_archive/pipeline.py",
+  "old": "self._pool.submit(copy_context().run, invoke)",
+  "new": "self._pool.submit(invoke)",
+  "test_file": "test_download_integration.py",
+  "test": "test_lookahead_reuses_headers_but_still_detects_revocation_and_batch_change"
+ },
+ {
+  "id": "capture-header-batch-disabled",
+  "source": "comic_archive/jobs.py",
+  "old": "with capture_headers(), boundary()",
+  "new": "with nullcontext(), boundary()",
+  "test_file": "test_download_integration.py",
+  "test": "test_download_reuses_only_the_series_header_and_expires_it_after_the_batch"
+ },
+ {
   "id": "history-old-uses-one-date",
   "source": "comic_archive/adapters/tapas_history.py",
   "old": "for row in transactions:\n        created",
@@ -9978,7 +10050,7 @@
  {
   "id": "comic-upgrade-worker-not-replaced",
   "source": "comic_archive/worker.py",
-  "old": "WORKER_VERSION = 91",
+  "old": "WORKER_VERSION = 92",
   "new": "WORKER_VERSION = 82",
   "test_file": "test_app_runtime.py",
   "test": "test_a_running_054_worker_is_replaced_before_it_can_ignore_comic_choices"

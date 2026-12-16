@@ -311,9 +311,10 @@ class AndroidTapasAdapter:
         self._sync_state()
         return self._http.inspect_series(key, strict_order=strict_order, comic_only=comic_only)
 
-    def inspect_batch_series(self, key, *, strict_order, comic_only=False):
+    def inspect_batch_series(self, key, *, strict_order, comic_only=False, use_list_title=False):
         self._sync_state()
-        return self._http.inspect_batch_series(key, strict_order=strict_order, comic_only=comic_only)
+        return self._http.inspect_batch_series(key, strict_order=strict_order, comic_only=comic_only,
+                                               use_list_title=use_list_title)
 
     def inspect_transaction_history(self, **options):
         raise ArchiveError('Account transaction history is a desktop-browser flow; '

@@ -2,6 +2,9 @@
 import json
 import logging
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -20,6 +23,29 @@ MAX_LIST_BYTES = 32 * 1024 * 1024
 LIST_PAGE_SIZE = 20
 LIST_MAX_PAGES = 500
 LIST_MAX_EPISODES = 10_000
+
+# Browser captures create a new HTTP adapter for each episode. Keep validated public
+# fields only for the lifetime of this job, including its one-episode lookahead.
+_capture_headers = ContextVar('tapas_capture_headers', default=None)
+
+
+@dataclass
+class _HeaderCache:
+    headers: dict = field(default_factory=dict)
+    hits: int = 0
+
+
+@contextmanager
+def capture_headers():
+    cache = _HeaderCache()
+    token = _capture_headers.set(cache)
+    try:
+        yield
+    finally:
+        _capture_headers.reset(token)
+        cache.headers.clear()
+        if cache.hits:
+            logging.getLogger('comic_archive.download').info('download batch: series_headers_reused=%s', cache.hits)
 
 
 def unsupported(message, code):
@@ -352,14 +378,17 @@ class TapasHTTPAdapter:
         self.check_session()
         return self._inspect_series(key, strict_order, comic_only)
 
-    def inspect_batch_series(self, key, *, strict_order, comic_only=False):
+    def inspect_batch_series(self, key, *, strict_order, comic_only=False, use_list_title=False):
         """Only the bounded scanner can accept these results after verifying the account again."""
         if not self.expected_account_id:
             raise AuthenticationError('Series batches require a verified account.')
-        return self._inspect_series(key, strict_order, comic_only)
+        return self._inspect_series(key, strict_order, comic_only, use_list_title)
 
-    def _inspect_series(self, key, strict_order, comic_only):
-        series = self._series_header(key)
+    def _inspect_series(self, key, strict_order, comic_only, use_list_title=False):
+        if use_list_title and not comic_only and key in self.series_seeds:
+            series = {'id': int(key), 'title': self.series_seeds[key]}
+        else:
+            series = self._series_header(key)
         title = title_of(series)
         if comic_only and series.get('book') is True and series.get('comic') is False:
             return {'authenticated':True,'complete':False,'source_series_id':str(series['id']),
@@ -502,7 +531,17 @@ class TapasHTTPAdapter:
         if type(platform_id) is not int or platform_id < 1:
             raise ArchiveError("Reader does not expose a verified numeric series ID.")
         self.stage = "series_metadata"
-        series_info = self._series_header(str(platform_id))
+        # Always derive the series from this episode's reader. Refreshes and
+        # standalone reads still fetch their own header.
+        cache = _capture_headers.get() if self.expected_account_id and series_id is None else None
+        cache_key = (self.expected_account_id, platform_id)
+        series_info = cache.headers.get(cache_key) if cache is not None else None
+        if series_info is not None and series_info['book'] is info['book']:
+            cache.hits += 1
+        else:
+            if series_info is not None:
+                del cache.headers[cache_key]
+            series_info = self._series_header(str(platform_id))
         if series_info.get('_header_unavailable') is True:
             if (series_id is not None and series_id != str(platform_id)
                     and self.verified_slugs.get(series_id) != str(platform_id)):
@@ -521,6 +560,9 @@ class TapasHTTPAdapter:
             self.series = Series(series_id or slug, series_title or series_info.get("title"),
                                  source_url=f"https://tapas.io/series/{slug}/info",
                                  platform_id=str(platform_id), slug=slug)
+            if (cache is not None and cache_key not in cache.headers
+                    and isinstance(series_info.get('title'), str) and series_info['title'].strip()):
+                cache.headers[cache_key] = {k: series_info[k] for k in ('id', 'url', 'title', 'book', 'comic')}
         self.episode_info = {key: info.get(key) for key in ("id", "free", "unlocked", "must_pay", "scheduled", "book", "closing_date")}
         from .. import extras
         # What the reader page shows beside the episode; saved only when chosen (extras.save_episode).

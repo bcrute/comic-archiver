@@ -279,6 +279,43 @@ class TapasHTTPTests(unittest.TestCase):
     def requested(self):
         return [call.args[0] for call in self.transport.get.call_args_list]
 
+    def test_capture_headers_are_scoped_to_the_verified_account_and_batch(self):
+        from comic_archive.adapters.tapas_http import capture_headers
+        self.responses()
+        url = 'https://tapas.io/episode/81'
+        header = 'https://tapas.io/series/42'
+        with self.assertRaises(RunCancelled), capture_headers():
+            self.adapter.expected_account_id = '123'
+            self.adapter.capture(url)
+            fresh = TapasHTTPAdapter(transport=self.transport, expected_account_id='123')
+            fresh.capture(url)
+            self.assertEqual(self.requested().count(header), 1)
+            fresh.expected_account_id = '456'
+            fresh.capture(url)
+            self.assertEqual(self.requested().count(header), 2)
+            fresh.capture(url, series_id='42')
+            self.assertEqual(self.requested().count(header), 3)
+            raise RunCancelled('Pause')
+        self.adapter.capture(url)
+        self.assertEqual(self.requested().count(header), 4)
+        self.assertEqual(self.requested().count(url), 5)
+        self.assertEqual(self.requested().count(url + '/info'), 5)
+
+    def test_direct_list_check_preserves_pagination_errors_and_comic_only_classification(self):
+        from comic_archive.adapters.pagination import EpisodeCountMismatch
+        self.adapter.expected_account_id = '123'
+        self.adapter.seed_series('42', 'Card')
+        self.transport.get.side_effect = [
+            envelope(dict(episodes=[self.info], pagination=dict(total=2, has_next=False))),
+            envelope(dict(id=42, title='Novel', book=True, comic=False))]
+        with self.assertRaises(EpisodeCountMismatch) as raised:
+            self.adapter.inspect_batch_series('42', strict_order=False, use_list_title=True)
+        self.assertEqual(raised.exception.partial_inspection['title'], 'Card')
+        novel = self.adapter.inspect_batch_series('42', strict_order=False, use_list_title=True, comic_only=True)
+        self.assertTrue(novel['episode_enumeration_skipped'])
+        self.assertEqual(self.requested(), ['https://tapas.io/series/42/episodes?page=1&max_limit=20',
+                                           'https://tapas.io/series/42'])
+
     def header_failure(self, status):
         error = MetadataError('Unavailable metadata')
         error.source_http_status = status

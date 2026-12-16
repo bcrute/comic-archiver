@@ -1,6 +1,7 @@
 """One-episode lookahead; one thread owns every browser call."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+from contextvars import copy_context
 from urllib.parse import urlsplit
 
 from .errors import AccessDenied, RunLimit, UnsupportedContent
@@ -104,7 +105,9 @@ class MetadataPipeline:
             for key, value in state.items():
                 setattr(self._inner, key, value)
             return getattr(self._inner, method)(*args, **kwargs)
-        return self._pool.submit(invoke)
+        # The HTTP adapter's series headers belong to the calling batch, even
+        # when a retained browser prepares the next reader on its own thread.
+        return self._pool.submit(copy_context().run, invoke)
 
     def account_identity(self):
         return self._submit('account_identity').result()
