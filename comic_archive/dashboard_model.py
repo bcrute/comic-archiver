@@ -655,7 +655,7 @@ def card_summary(s=None, v=None):
         elif checking_files := file_check_progress(progress):
             text, label = checking_files, say('downloads.working')
         elif checking_history:
-            text, label = purchase_history_progress(purchase), say('downloads.working')
+            text, label = purchase_history_progress(purchase, progress), say('downloads.working')
         elif v['live_waiting']:
             text, label = say('dashboard.waiting_for_an_update'), say('dashboard.waiting')
         elif account.get('list_only'):
@@ -737,7 +737,11 @@ def history_pages(purchase):
     return say('dashboard.history_pages_read', pages=display(pages)) if pages else ''
 
 
-def purchase_history_progress(purchase):
+def purchase_history_progress(purchase, progress=None):
+    if progress and progress.get('phase') == 'purchase_history' and progress.get('status') == 'running':
+        current, target = progress.get('history_replayed'), progress.get('history_target')
+        if type(current) is int and type(target) is int and 0 < current <= target <= 10000:
+            return say('dashboard.history_restoring', current=display(current), total=display(target))
     pages = history_pages(purchase)
     return say('dashboard.purchase_history') + ' · ' + pages if pages else say('dashboard.checking_purchase_history')
 
@@ -1011,10 +1015,11 @@ def view(s, now):
         notes.append(say('dashboard.purchase_history_not_checked'))
     if site == 'Tapas' and isinstance(purchase, dict):
         if purchase.get('status') == 'pending':
-            notes.append(purchase_history_progress(purchase))
+            notes.append(purchase_history_progress(purchase, progress))
         elif purchase.get('status') == 'partial':
             reasons = {'history_view_unverified': say('dashboard.purchase_history_view_could_not_be'),
                        'history_rows_unverified': say('dashboard.purchase_history_entries_need_another_check'),
+                       'history_overlap': say('dashboard.history_overlap'),
                        'history_page_repeated': say('dashboard.purchase_history_paging_repeated_a_page'),
                        'history_continuation_unverified': say('dashboard.purchase_history_paging_could_not_be'),
                        'history_association_unresolved': say('dashboard.some_purchase_history_entries_could_not'),

@@ -16,7 +16,7 @@ KEY = 'purchase_history_v1'
 LOG = logging.getLogger('comic_archive.download')
 LINK = re.compile(r'https://tapas\.io/(?:series/[A-Za-z0-9_-]{1,100}(?:/info)?|episode/[1-9][0-9]{0,19})')
 MAX_PAGES = 10000
-CODES = {None, 'history_reader_unavailable', 'history_view_unverified', 'history_rows_unverified',
+CODES = {None, 'history_reader_unavailable', 'history_view_unverified', 'history_rows_unverified', 'history_overlap',
          'history_page_repeated', 'history_continuation_unverified', 'history_association_unresolved'}
 DIAGNOSTIC_REASONS = {'history_shifted', 'metadata_unverified', 'page_records_unverified', 'page_identity_unverified',
                       'unexpected_page_result', 'account_scope_unverified', 'page_index_mismatch',
@@ -89,6 +89,8 @@ def state(inventory):
                 or type(value.get('unresolved_rows', 0)) is not int or value.get('unresolved_rows', 0) < 0
                 or type(value.get('page_retry_exhausted', False)) is not bool
                 or type(value.get('history_gap_seen', False)) is not bool
+                or type(value.get('identified_prefix', False)) is not bool
+                or type(value.get('overlaps', 0)) is not int or value.get('overlaps', 0) < 0
                 or type(value.get('repeated_rows_seen', False)) is not bool
                 or value.get('terminal_status') not in {None, 'partial', 'checked'} or value.get('code') not in CODES):
             raise ValueError
@@ -204,12 +206,13 @@ def prepare_retry(inventory, token, round_id, value, binding):
         same_round = value.get('round') == round_id
         if same_round and value.get('code') == 'history_association_unresolved' and not value.get('unresolved_rows'):
             value.update(status='pending', terminal_status='checked', code=None)
-        elif (same_round and value.get('cursor') and not value.get('history_gap_seen')
+        elif (same_round and value.get('cursor') and not value.get('history_gap_seen') and not value.get('overlaps')
               and not value.get('repeated_rows_seen') and not value.get('unresolved_rows')
               and value.get('code') in (None, 'history_rows_unverified', 'history_view_unverified', 'history_page_repeated')):
             value.update(status='pending', code=None, page_retry_exhausted=False)
         else:
             db.execute('DELETE FROM purchase_history_pages')
+            db.execute('DELETE FROM purchase_history_transactions')
             count = db.execute('SELECT COUNT(*) FROM purchase_history_links WHERE binding=?', (binding,)).fetchone()[0]
             value = dict(version=1, round=round_id, binding=binding, status='pending', cursor=None,
                          pages=0, discovered=count, unresolved=0)
@@ -258,7 +261,43 @@ def _enqueue_links(db, binding, urls, predates_round=False):
     return inserted
 
 
-def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=None):
+def _transaction_keys(page):
+    keys = page.get('transaction_keys')
+    if (isinstance(keys, list) and 0 < len(keys) == len(page['record_ids'])
+            and all(isinstance(key, str) and re.fullmatch('[0-9a-f]{64}', key) for key in keys)
+            and len(set(keys)) == len(keys)):
+        return keys
+    return []
+
+
+def _track_transactions(db, value, page, index, *, replay=False):
+    """Compare complete passes across page boundaries, including after a restart.
+
+    A replay from zero starts a new pass. All previously seen purchases remain
+    owed until encountered again, including those pushed onto a later page.
+    Only the current round's salted digests and one presence bit are retained.
+    """
+    keys = _transaction_keys(page)
+    if replay and index == 0:
+        db.execute('UPDATE purchase_history_transactions SET seen=0')
+        value['overlaps'] = 0
+    if not keys:
+        if not page.get('empty_verified'):
+            value['identified_prefix'] = False
+        return False
+    if not replay and index == 0:
+        value['identified_prefix'] = True
+    salt = value['binding'] + ':' + value['round'] + ':'
+    rows = [(hashlib.sha256((salt + key).encode()).digest(),) for key in keys]
+    fresh = db.executemany('INSERT INTO purchase_history_transactions VALUES (?,1) '
+                           'ON CONFLICT(fingerprint) DO UPDATE SET seen=1 WHERE seen=0', rows).rowcount
+    if fresh < len(rows):
+        value['overlaps'] = value.get('overlaps', 0) + len(rows) - fresh
+        LOG.info('purchase history: page_index=%d overlapping_rows=%d replay=%s', index, len(rows) - fresh, replay)
+    return True
+
+
+def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=None, progress=None):
     """Commit each page before resolving its links; a fresh worker can resume it.
 
     A blocked cursor ends this round's history attempt, not the normal downloads.
@@ -275,6 +314,8 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
         binding TEXT NOT NULL, url TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0,
         predates_round INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(binding,url));
         CREATE INDEX IF NOT EXISTS purchase_history_inbox ON purchase_history_links(binding,resolved,url);
+        CREATE TABLE IF NOT EXISTS purchase_history_transactions (
+        fingerprint BLOB PRIMARY KEY, seen INTEGER NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS purchase_history_pages (
         round_id TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(round_id,fingerprint));''')
     from . import tapas_catalog
@@ -292,6 +333,7 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
     if value.get('round') != round_id:
         previous_failure = _diagnostic_fields(value.get('last_failure'))
         inventory.db.execute('DELETE FROM purchase_history_pages')
+        inventory.db.execute('DELETE FROM purchase_history_transactions')
         inventory.db.execute('UPDATE purchase_history_links SET resolved=0 WHERE binding=? AND resolved<0', (binding[0],))
         value = {'version': 1, 'binding': binding[0], 'round': round_id, 'status': 'pending',
                  'cursor': None, 'pages': 0, 'discovered': 0, 'unresolved': 0}
@@ -352,21 +394,27 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
 
     def on_replay(index, page):
         # The adapter has verified this earlier index. Never advance the durable cursor here.
-        # If the prefix moved, retain any new candidates but require a fresh pass for coverage.
+        # Reconcile displaced transactions at the end, after the older pages have arrived.
         nonlocal replayed, changed
         check()
         replayed += 1
+        if progress:
+            progress(index + 1, value['pages'])
+        identified = _track_transactions(inventory.db, value, page, index, replay=True)
         fingerprint = hashlib.sha256(json.dumps([page['page_identity'], page['record_ids']]).encode()).hexdigest()
-        if page['next_cursor'] is not None and inventory.db.execute(
+        same = inventory.db.execute(
                 'SELECT 1 FROM purchase_history_pages WHERE round_id=? AND fingerprint=?',
-                (round_id, fingerprint)).fetchone():
-            return
-        changed += 1
-        value['history_gap_seen'] = True
-        _record_failure(value, 'history_shifted')
-        value['last_failure'].update(request_page_index=index, pager_replayed=True)
+                (round_id, fingerprint)).fetchone()
+        if not same:
+            changed += 1
+        if (page['next_cursor'] is None or page.get('unresolved_rows')
+                or not same and not (identified and value.get('identified_prefix'))):
+            value['history_gap_seen'] = True
+            _record_failure(value, 'history_shifted')
+            value['last_failure'].update(request_page_index=index, pager_replayed=True)
         value['discovered'] += _enqueue_links(inventory.db, binding[0],
-                                             (url for url in page['links'] if LINK.fullmatch(url)))
+                                             (url for url in page['links'] if LINK.fullmatch(url)),
+                                             predates_round=not retry and page.get('predates_round') is True)
         save(inventory, value)
         if page['next_cursor'] is None:
             raise MetadataError('The purchase history ended before the saved position.')
@@ -451,7 +499,7 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
             transactions = page.get('transaction_fingerprint')
             receipt = (f'transactions:{transactions}' if isinstance(transactions, str)
                        and re.fullmatch(r'[a-f0-9]{64}', transactions) else None)
-            if receipt and inventory.db.execute(
+            if receipt and not _transaction_keys(page) and inventory.db.execute(
                     'SELECT 1 FROM purchase_history_pages WHERE round_id=? AND fingerprint=?',
                     (round_id, receipt)).fetchone():
                 if value['status'] != 'partial':
@@ -482,6 +530,7 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
                 raise MetadataError('History returned an invalid unresolved-row count.')
             # Inbox and page acknowledgement share a commit. A crash during
             # resolution can repeat an idempotent association, never lose a page.
+            _track_transactions(inventory.db, value, page, expected_index)
             inventory.db.execute('INSERT INTO purchase_history_pages VALUES (?,?)', (round_id, fingerprint))
             if receipt:
                 inventory.db.execute('INSERT OR IGNORE INTO purchase_history_pages VALUES (?,?)', (round_id, receipt))
@@ -495,8 +544,16 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
             pages_read += 1
             value['discovered'] += inserted
             if page.get('boundary_verified') is True and cursor is None:
-                if value.get('history_gap_seen'):
+                absent = inventory.db.execute('SELECT COUNT(*) FROM purchase_history_transactions WHERE seen=0').fetchone()[0]
+                LOG.info('purchase history: boundary_pages=%d overlapping_rows=%d missing_from_pass=%d',
+                         value['pages'], value.get('overlaps', 0), absent)
+                if value.get('history_gap_seen') or absent:
+                    if absent:
+                        _record_failure(value, 'history_shifted')
                     value.update(status='partial', code='history_rows_unverified', page_retry_exhausted=True)
+                elif value.get('overlaps'):
+                    _record_failure(value, 'page_rows_repeated')
+                    value.update(status='partial', code='history_overlap')
                 elif value.get('repeated_rows_seen'):
                     value.update(status='partial', code='history_page_repeated')
                 else:
@@ -509,6 +566,8 @@ def reconcile(adapter, inventory, round_id, check, *, pages=2, links=20, retry=N
                 value['terminal_status'] = value['status']
                 value['status'] = 'pending'
             save(inventory, value)
+            if progress and replayed:
+                progress(0, 0)
             if resolve() or value.get('terminal_status'):
                 break
     unresolved = inventory.db.execute('SELECT COUNT(*) FROM purchase_history_links WHERE binding=? AND resolved<0',

@@ -536,6 +536,70 @@ class PurchasePageTests(unittest.TestCase):
                 self.assertEqual(result['status'], 'partial' if changed else 'checked')
                 self.assertEqual(inv.db.execute('SELECT COUNT(*) FROM series').fetchone()[0], 2 if changed else 1)
 
+    def history_answer(self, index, ids, *, last=False, recent=False, new_link=False):
+        stamp = '2025-05-01T12:01:00Z' if recent else '2025-04-30T10:00:00Z'
+        body = self.body * len(ids)
+        if new_link:
+            body = body.replace('/series/older', '/series/new', 1)
+        return json.dumps({'code': 200, 'data': {
+            'body': body, 'transactions': [{'id': key, 'created_date': stamp} for key in ids],
+            'pagination': {'index': index, 'has_next': not last}}}).encode()
+
+    def test_transaction_reconciliation_keeps_displaced_rows_until_the_end(self):
+        for last, expected in [([2, 3], 'checked'), ([3, 4], 'partial')]:
+            with self.subTest(last=last), tempfile.TemporaryDirectory() as root:
+                self.adapter._history_walked = None
+                self.adapter.purchase_series_identity = Mock(side_effect=lambda url: {
+                    'title': 'Series', 'source_series_id': '1' if url.endswith('older') else '2'})
+                self.http.transport.get.side_effect = [self.history_answer(0, [1, 2]),
+                    self.history_answer(0, [5, 1], new_link=True), self.history_answer(1, last, last=True)]
+                with Inventory(Path(root)) as inv:
+                    inv.bind_account('synthetic-account')
+                    purchase_history.reconcile(self.adapter, inv, 'round', lambda: None, pages=1)
+                self.adapter._history_walked = None
+                progress = []
+                with Inventory(Path(root)) as inv:
+                    result = purchase_history.reconcile(self.adapter, inv, 'round', lambda: None,
+                                                        progress=lambda a, b: progress.append((a, b)))
+                    self.assertEqual((result['status'], result['discovered']), (expected, 2))
+                    self.assertEqual(progress, [(1, 1), (0, 0)])
+                    self.assertEqual(inv.db.execute('SELECT COUNT(*) FROM purchase_history_transactions '
+                                                    'WHERE length(fingerprint) != 32').fetchone()[0], 0)
+
+    def test_partial_overlap_and_full_repeat_keep_new_links_without_restarting(self):
+        self.adapter.purchase_series_identity = Mock(return_value={'source_series_id': '1', 'title': 'Fixture'})
+        self.http.transport.get.side_effect = [self.history_answer(0, [1, 2]), self.history_answer(1, [2, 3]),
+            self.history_answer(2, [2, 3]), self.history_answer(3, [4, 5], last=True, new_link=True),
+            self.history_answer(0, [2, 3], last=True)]
+        with tempfile.TemporaryDirectory() as root, Inventory(Path(root)) as inv:
+            inv.bind_account('synthetic-account')
+            result = purchase_history.reconcile(self.adapter, inv, 'round', lambda: None, pages=10)
+            self.assertEqual((result['code'], result['pages'], result['discovered']), ('history_overlap', 4, 2))
+            self.assertEqual(purchase_history.state(inv)['overlaps'], 3)
+            self.assertFalse(purchase_history.pending(inv))
+            result = purchase_history.reconcile(self.adapter, inv, 'next', lambda: None)
+            self.assertEqual(result['status'], 'checked')
+            self.assertEqual(inv.db.execute('SELECT COUNT(*) FROM purchase_history_transactions').fetchone()[0], 2)
+
+    def test_replay_uses_the_same_age_evidence_as_forward_history(self):
+        start = '2025-05-01T12:00:00Z'
+        for recent in (True, False):
+            with self.subTest(recent=recent), tempfile.TemporaryDirectory() as root, Inventory(Path(root)) as inv:
+                inv.bind_account('synthetic-account')
+                inv.begin_scan_cycle()
+                inv.observe('1', 'Series', [dict(id='10', title='Episode', order=1, access_state='tapas_unlocked')], 'sync')
+                inv.record_series_scan('1')
+                tapas_catalog.remember_list_link(inv.db, start, 'https://tapas.io/series/older', '1')
+                self.adapter._history_walked = None
+                self.http.transport.get.side_effect = [self.history_answer(0, [1]),
+                    self.history_answer(0, [1, 2], recent=recent), self.history_answer(1, [3], last=True)]
+                purchase_history.reconcile(self.adapter, inv, start, lambda: None, pages=1)
+                self.assertFalse(inv.scan_candidates())
+                self.adapter._history_walked = None
+                result = purchase_history.reconcile(self.adapter, inv, start, lambda: None)
+                self.assertEqual(result['status'], 'checked')
+                self.assertEqual(bool(inv.scan_candidates()), recent)
+
     def test_history_timing_requires_every_transaction_to_be_safely_before_start(self):
         data = self.answer['data']
         data['body'] = self.body * 2

@@ -126,7 +126,7 @@ def status(workspace):
                 and raw.get('run_id') == last['id'] and raw.get('status') == 'running'):
             safe = _progress(raw)
             keys = ('completed', 'downloaded_pages', 'downloaded_chapters', 'downloaded_bytes',
-                    'reading_list_page_count', 'observed_library_series_count',
+                    'history_replayed', 'history_target', 'reading_list_page_count', 'observed_library_series_count',
                     'series_checks_completed', 'series_check_target_count')
             progress = {k: safe[k] for k in keys if k in safe}
             if safe.get('phase') in {'authentication', 'account_list', 'scan', 'metadata',

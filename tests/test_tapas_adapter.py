@@ -514,6 +514,39 @@ class ReadingListTests(AdapterBase):
         self.assertEqual(len(result['pages']), 1)
         self.next.click.assert_not_called()
 
+    def test_explicit_empty_updated_view_needs_the_visible_empty_message(self):
+        for text, visible, expected in [('No updated series\n\nSubscribed series will appear here', True, True),
+                                        ('Loading', True, False), ('No updated series', False, False)]:
+            with self.subTest(text=text, visible=visible):
+                self.reading_list(start='https://tapas.io/reading-list', rows=[[]], next_count=0)
+                self.adapter._inspect_library_details.return_value.update(
+                    scope='updated', initial_list_count=0, final_list_count=0)
+                empty = Mock()
+                empty.count.return_value = 1
+                empty.is_visible.return_value = visible
+                empty.inner_text.return_value = text
+                locator = self.adapter.page.locator.side_effect
+                def locate(selector, locator=locator, empty=empty):
+                    if 'page-empty' in selector:
+                        return empty
+                    return self.next if selector == 'section.paging-wrap' else locator(selector)
+                self.adapter.page.locator.side_effect = locate
+                result = self.adapter.inspect_library_pages('updated')
+                self.assertEqual((result['complete'], result['boundary_observed']), (expected, expected))
+
+    def test_recent_needs_a_stable_complete_set_of_cards_and_an_empty_pager(self):
+        for count, ids, empty, expected in [(1, ['42'], True, True), (0, ['42'], True, False),
+                                            (1, [], True, False), (1, ['42'], False, False)]:
+            with self.subTest(count=count, ids=ids, empty=empty):
+                self.reading_list(start='https://tapas.io/reading-list?category=RECENT',
+                                  rows=[[dict(self.ROW, ids=ids)]], next_count=0)
+                self.adapter._inspect_library_details.return_value.update(
+                    scope='recent', initial_list_count=count, final_list_count=1)
+                self.adapter.page.evaluate.return_value = empty
+                result = self.adapter.inspect_library_pages('recent')
+                self.assertEqual((result['complete'], result['boundary_observed']), (expected, expected))
+                self.assertEqual(len(result['series']), 1)
+
     def test_reading_list_pager_validates_its_page_limit_before_any_inspection(self):
         self.adapter._inspect_library_details = Mock()
         for limit in (0, 201, True, '3', None):

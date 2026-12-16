@@ -93,6 +93,7 @@ class ReadingListHTML(HTMLParser):
         self._card_depth = None
         self.mobile_page = None
         self.mobile_list = False
+        self.no_updates = False
 
     def handle_starttag(self, tag, attrs):
         if tag in self.VOID:
@@ -137,6 +138,11 @@ class ReadingListHTML(HTMLParser):
                       'title': [], 'source_url': series_url}
 
     def handle_data(self, data):
+        if (data.strip() == 'No updated series' and any(
+                tag == 'ul' and 'content-list-wrap' in (attrs.get('class') or '').split()
+                and 'page-empty' in (child.get('class') or '').split()
+                for (tag, attrs), (_, child) in zip(self._stack, self._stack[1:]))):
+            self.no_updates = True
         if self._card is not None:
             self._card['title'].append(data)
 
@@ -459,6 +465,10 @@ class AndroidTapasAdapter:
             parser.close()
             candidates = {card['source_url']: card for card in parser.cards}
             signature = tuple(sorted(candidates))
+            if (category == 'updated' and page == 1 and not candidates and parser.no_updates
+                    and not parser.mobile_list and not any(p['page'] > 1 for p in parser.page_links)):
+                result.update(boundary_observed=True, complete=True, blocker='No updated series.')
+                break
             if not signature or signature in fingerprints:
                 result['blocker'] = 'The reading list is empty or repeats a prior page; completeness remains unverified.'
                 break

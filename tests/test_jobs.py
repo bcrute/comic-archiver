@@ -1188,6 +1188,27 @@ class JobTests(unittest.TestCase):
                 self.assertEqual(series_scope._site(inventory.db, None), sites.named(name))
 
     @patch('builtins.print')
+    def test_bounded_discovery_keeps_history_together_before_series(self, output):
+        def page(cursor):
+            index = cursor['index'] if cursor else 0
+            return dict(authenticated=True, scope_verified=True, links=[], record_ids=[str(index)],
+                        page_identity=f'index:{index}', boundary_verified=index == 12,
+                        next_cursor=None if index == 12 else dict(contract='tapas-transactions-index-v1', index=index+1))
+
+        self.adapter.purchase_history_page = Mock(side_effect=page)
+        self.adapter.inspect_series = Mock(wraps=self.adapter.inspect_series)
+        options = dict(history_round='mixed', scan_only=True, scan_limit=10, all_series=True)
+        sync(self.adapter, self.root, categories=['subscribed'], **options)
+        self.adapter.inspect_series.assert_not_called()
+        first = sync(self.adapter, self.root, refresh_lists=False, **options)['refresh']
+        self.assertEqual(first['purchase_history']['pages_read'], 10)
+        self.adapter.inspect_series.assert_not_called()
+        last = sync(self.adapter, self.root, refresh_lists=False, **options)['refresh']
+        self.assertEqual(last['purchase_history']['status'], 'checked')
+        self.assertEqual(last['series_checks_completed'], 1)
+        self.assertEqual(self.adapter.purchase_history_page.call_count, 13)
+
+    @patch('builtins.print')
     def test_with_only_paid_chosen_a_step_reads_the_purchase_history_several_pages_at_a_time(self, output):
         from comic_archive import download_selection
         sync(self.adapter, self.root, self.report)

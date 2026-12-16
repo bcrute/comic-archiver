@@ -38,6 +38,17 @@ def fields(v):
 
 
 class WordingTests(unittest.TestCase):
+    def test_history_restoration_is_live_and_bounded(self):
+        from comic_archive.monitoring import _progress
+        for current, expected in [(152, 'Restoring purchase history · 152 of 347 pages'),
+                                  (348, 'Purchase history · 347 pages read'), (True, 'Purchase history · 347 pages read')]:
+            s = state(account=account(phase='series', purchase_history={'status': 'pending', 'pages': 347}))
+            s.status['progress'] = _progress(dict(status='running', phase='purchase_history',
+                                                  history_replayed=current, history_target=347))
+            self.assertEqual(fields(model.card_summary(s, model.view(s, NOW)))['Status'][0], expected)
+        finished = view(account=account(status='finished', purchase_history={'status': 'partial', 'code': 'history_overlap'}))
+        self.assertIn('Tapas repeated purchases', finished['status_details'])
+
     def test_image_countdown_uses_elapsed_time_and_only_claims_a_known_last_page(self):
         for detail, expected in (({}, 'Retrying images in 28s'), ({'pages_left': 1}, '1 page left · retrying in 28s')):
             s = state(account=account(retry={'reason': 'images', 'seconds': 30} | detail), account_at=NOW)

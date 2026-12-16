@@ -178,6 +178,8 @@ def read_page(raw, index, *, round_started_at=None):
         ids = [row.get('id') if isinstance(row, dict) else None for row in transactions]
         if all(type(key) is int and key > 0 for key in ids) and len(set(ids)) == len(ids):
             result['transaction_fingerprint'] = hashlib.sha256(json.dumps(sorted(ids)).encode()).hexdigest()
+            # Rows may move across page boundaries. Keep the actual IDs inside this parser.
+            result['transaction_keys'] = [hashlib.sha256(str(key).encode()).hexdigest() for key in ids]
             if not result['unresolved_rows'] and _before_round(transactions, round_started_at):
                 result['predates_round'] = True
     return result

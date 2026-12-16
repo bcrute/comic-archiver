@@ -1,5 +1,6 @@
 """Experimental normal-reader capture. No guessed private API or unlock request."""
 import json
+import logging
 import re
 import time
 from pathlib import Path
@@ -744,6 +745,36 @@ class TapasAdapter:
         except (AuthenticationError,RunLimit):raise
         except Exception:return {'available':False,'controls_activated':False,'authorization_evidence':False}
 
+    def _single_library_view(self, category, before, candidates):
+        """Recognize the two rendered All views that don't supply a disabled Next."""
+        if (before.get('authenticated') is not True or before.get('scope') != category
+                or before.get('initial_list_count') != len(candidates)
+                or before.get('final_list_count') != len(candidates)):
+            return False
+        if category == 'updated' and not candidates:
+            empty = self.page.locator('section.page-section > ul.content-list-wrap > .page-empty:only-child')
+            return (empty.count() == 1 and empty.is_visible()
+                    and empty.inner_text().strip().partition('\n')[0].strip() == 'No updated series'
+                    and self.page.locator('section.paging-wrap').count() == 0)
+        if category != 'recent' or not 0 < len(candidates) <= 20:
+            return False
+        ids = {card['source_series_id'] for card in candidates.values()}
+        if None in ids or len(ids) != len(candidates):
+            return False
+        # Recent is a window of cards. Require a stable list after scrolling and
+        # an explicitly rendered empty pager adjacent to that list.
+        return self.page.evaluate("""count => {
+            const lists = document.querySelectorAll('section.page-section > ul.content-list-wrap');
+            const pagers = document.querySelectorAll('section.paging-wrap');
+            if (lists.length !== 1 || pagers.length !== 1) return false;
+            const list = lists[0], pager = pagers[0];
+            return list.parentElement.nextElementSibling === pager &&
+                list.childElementCount === count && [...list.children].every(c => c.matches('li.content-item')) &&
+                pager.className === 'paging-wrap' && pager.attributes.length === 1 &&
+                !pager.childElementCount && !pager.textContent.trim() &&
+                !pager.parentElement.querySelector('[data-has-next],.js-load-more,[rel="next"]');
+        }""", len(candidates)) is True
+
     def inspect_library_pages(self,category='subscribed',max_pages=3,on_page=None):
         """Follow visible supplied Next links; list membership grants no access."""
         from .library_navigation import reading_list_location
@@ -767,6 +798,9 @@ class TapasAdapter:
             for index in range(max_pages):
                 candidates={card['source_url']:card for card in self._series_cards()}
                 signature=tuple(sorted(candidates))
+                if index == 0 and category == 'updated' and self._single_library_view(category, before, candidates):
+                    result.update(boundary_observed=True, complete=True, blocker='No updated series.')
+                    break
                 if not signature or signature in fingerprints:
                     result['blocker']='The reading list is empty or repeats a prior page; completeness remains unverified.';break
                 # A series seen on an earlier page means the list shifted while it was read and may have skipped one.
@@ -779,6 +813,10 @@ class TapasAdapter:
                     on_page({'authenticated':True,'membership_verified':True,'scope':category,'complete':False,
                              'series':list(candidates.values()),'pages':list(result['pages'])})
                 next_control=self.page.locator('section.paging-wrap .paging__button--next')
+                if (index == 0 and category == 'recent' and not next_control.count()
+                        and self._single_library_view(category, before, candidates)):
+                    result.update(boundary_observed=True, complete=True, blocker='Visible Recent list checked.')
+                    break
                 if next_control.count()!=1 or not next_control.is_visible():
                     result['blocker']='The observed Next control is unavailable or ambiguous; no forced click was attempted.';break
                 classes=(next_control.get_attribute('class') or '').split()
@@ -1023,12 +1061,16 @@ class TapasAdapter:
         # Recover once using the normal pager, starting at its first page.
         walked = getattr(self, '_history_walked', None)
         start = walked + 1 if type(walked) is int and walked < index else 0
+        log = logging.getLogger('comic_archive.download')
+        if start < index:
+            log.info('purchase history: restoring_from=%d target_index=%d reason=resume', start, index)
         try:
             return walk(start)
         except MetadataError as error:
             if not start or 400 not in (getattr(error, 'source_http_status', None),
                                         getattr(error, 'history_response_code', None)):
                 raise
+        log.info('purchase history: restoring_from=0 target_index=%d reason=page_refused', index)
         return walk(0, replay=True)
 
     @property

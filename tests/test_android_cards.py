@@ -103,6 +103,8 @@ class AndroidCardTests(unittest.TestCase):
                                      purchase_history={'status': 'pending', 'pages': 155})
         self.registry.progress['phase'] = 'purchase_history'
         self.assertEqual(said(self.card())[2], ('Purchase history · 155 pages read', False))
+        self.registry.progress.update(history_replayed=35, history_target=155)
+        self.assertEqual(said(self.card())[2], ('Restoring purchase history · 35 of 155 pages', False))
         self.registry.account.update(history_retry_active=True)
         card = self.card()
         self.assertEqual(card['work'], {})

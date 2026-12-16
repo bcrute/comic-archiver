@@ -145,6 +145,13 @@ class ReadingListHTMLTests(unittest.TestCase):
 
 
 class AndroidTapasAdapterDiscoveryTests(unittest.TestCase):
+    def test_updated_requires_a_scoped_empty_message(self):
+        for html, expected in [('<div class="page-empty"><p>No updated series</p></div>', True),
+                               ('<div>No updated series</div>', False), ('', False)]:
+            transport = SyntheticTransport({WHO_AM_I: SIGNED_IN, LIST_1.replace('SUBSCRIBED', 'UPDATED'): page([html])})
+            result = AndroidTapasAdapter(transport=transport).inspect_library(category='updated')
+            self.assertEqual((result['complete'], result['boundary_observed']), (expected, expected))
+
     def test_the_authenticated_library_is_listed_page_by_page_to_its_boundary(self):
         transport = library_transport()
         adapter = AndroidTapasAdapter(transport=transport)

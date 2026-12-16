@@ -804,6 +804,9 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
     reading_lists = []
     purchase_check = {}
     history_skipped = []
+    # Give the account lists their normal short turns. Once they are in, keep
+    # Tapas's sequential pager moving across bounded, cancellable tasks.
+    history_first = bounded or catalog_round is not None
     def reconcile_history(inventory, budget, run_id):
         from . import series_scope
         if history_round is not None:
@@ -811,9 +814,12 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             from .purchase_history import reconcile
             job_progress(inventory.root, run_id, phase='purchase_history')
             try:
-                # With the history the only thing read, a step takes its pages together: most name nothing new.
-                pages = 10 if history_retry or series_scope.purchases_only(inventory.db) else 1
-                purchase_check.update(reconcile(adapter, inventory, history_round, budget.check, pages=pages, links=10, **({'retry': history_retry} if history_retry else {})))
+                def progress(current, target):
+                    job_progress(inventory.root, run_id, phase='purchase_history',
+                                 history_replayed=current, history_target=target)
+                pages = 10 if history_retry or history_first or series_scope.purchases_only(inventory.db) else 1
+                purchase_check.update(reconcile(adapter, inventory, history_round, budget.check, pages=pages,
+                                                links=10, retry=history_retry, progress=progress))
             except ArchiveError as error:
                 # A purchase-history page the site answered with an error must not keep the lists and the series
                 # from being read. It stays pending, so every later step of the round asks for it again.
@@ -966,6 +972,10 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                                   'observed_series_count': len(observed)})
         if lists_first:
             reconcile_history(inventory, budget, run_id)
+        # A refused page must still let independent series work through.
+        if (scan_only and purchase_check.get('status') == 'pending'
+                and (purchase_check.get('pages_read') or purchase_check.get('links_processed'))):
+            return
         budget.enter_phase('series')
         if history_retry:
             from .purchase_history import retry_series

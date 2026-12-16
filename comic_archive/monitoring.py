@@ -21,7 +21,7 @@ def _read(path):
 def _progress(value):
     result = {}
     for key in ('completed','downloaded_pages','downloaded_chapters','downloaded_bytes','history_page_count','observed_history_series_count',
-                'reading_list_page_count','observed_library_series_count','series_checks_completed',
+                'history_replayed','history_target','reading_list_page_count','observed_library_series_count','series_checks_completed',
                 'successful_series_checks','held_series_checks','series_check_target_count',
                 'archives_checked','archives_total','archive_bytes_checked','archive_failures','audit_elapsed_seconds'):
         if type(value.get(key)) is int and value[key] >= 0:

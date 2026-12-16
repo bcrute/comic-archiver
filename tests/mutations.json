@@ -1,5 +1,37 @@
 [
  {
+  "id": "history-scan-interleaves-series",
+  "source": "comic_archive/jobs.py",
+  "old": "if (scan_only and purchase_check.get('status') == 'pending'",
+  "new": "if (False and purchase_check.get('status') == 'pending'",
+  "test_file": "test_jobs.py",
+  "test": "test_bounded_discovery_keeps_history_together_before_series"
+ },
+ {
+  "id": "history-replay-loses-age",
+  "source": "comic_archive/purchase_history.py",
+  "old": "                                             predates_round=not retry and page.get('predates_round') is True)",
+  "new": "                                             predates_round=False)",
+  "test_file": "test_purchase_history.py",
+  "test": "test_replay_uses_the_same_age_evidence_as_forward_history"
+ },
+ {
+  "id": "history-replay-loses-displaced-transaction",
+  "source": "comic_archive/purchase_history.py",
+  "old": "UPDATE purchase_history_transactions SET seen=0",
+  "new": "DELETE FROM purchase_history_transactions",
+  "test_file": "test_purchase_history.py",
+  "test": "test_transaction_reconciliation_keeps_displaced_rows_until_the_end"
+ },
+ {
+  "id": "history-ignore-overlap",
+  "source": "comic_archive/purchase_history.py",
+  "old": "elif value.get('overlaps'):",
+  "new": "elif False:",
+  "test_file": "test_purchase_history.py",
+  "test": "test_partial_overlap_and_full_repeat_keep_new_links_without_restarting"
+ },
+ {
   "id": "list-before-history",
   "source": "comic_archive/jobs.py",
   "old": "lists_first = (refresh_lists",
@@ -10050,7 +10082,7 @@
  {
   "id": "comic-upgrade-worker-not-replaced",
   "source": "comic_archive/worker.py",
-  "old": "WORKER_VERSION = 92",
+  "old": "WORKER_VERSION = 93",
   "new": "WORKER_VERSION = 82",
   "test_file": "test_app_runtime.py",
   "test": "test_a_running_054_worker_is_replaced_before_it_can_ignore_comic_choices"
@@ -12578,7 +12610,7 @@
  {
   "id": "purchase history read a page a step with only Paid chosen",
   "source": "comic_archive/jobs.py",
-  "old": "                pages = 10 if history_retry or series_scope.purchases_only(inventory.db) else 1",
+  "old": "                pages = 10 if history_retry or history_first or series_scope.purchases_only(inventory.db) else 1",
   "new": "                pages = 1",
   "test_file": "test_jobs.py",
   "test": "test_with_only_paid_chosen_a_step_reads_the_purchase_history_several_pages_at_a_time"
@@ -12586,8 +12618,8 @@
  {
   "id": "dedicated history retry drops its page batch",
   "source": "comic_archive/jobs.py",
-  "old": "                pages = 10 if history_retry or series_scope.purchases_only(inventory.db) else 1",
-  "new": "                pages = 10 if series_scope.purchases_only(inventory.db) else 1",
+  "old": "                pages = 10 if history_retry or history_first or series_scope.purchases_only(inventory.db) else 1",
+  "new": "                pages = 10 if history_first or series_scope.purchases_only(inventory.db) else 1",
   "test_file": "test_jobs.py",
   "test": "test_dedicated_history_retry_resumes_a_large_checkpoint_and_batches_pages"
  },
