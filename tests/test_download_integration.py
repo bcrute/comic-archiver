@@ -509,7 +509,7 @@ class DownloadIntegrationTests(unittest.TestCase):
 
     def test_history_after_a_scan_reuses_the_paid_series_and_rechecks_the_free_one(self):
         from comic_archive import tapas_catalog
-        from comic_archive.adapters.tapas_history import read_page
+        from comic_archive.adapters.tapas_history import invalid, read_page
         start = '2025-05-01T12:00:00Z'
         self.seed_batch()
         with Inventory(self.library) as inventory:
@@ -518,9 +518,14 @@ class DownloadIntegrationTests(unittest.TestCase):
             for key, slug in [('42', 'comic'), ('43', 'novel')]:
                 tapas_catalog.remember_list_link(inventory.db, start, 'https://tapas.io/series/' + slug, key)
         self.adapter.supports_history_timing = True
+        requests = []
         def history(cursor, *, round_started_at):
             index = cursor['index'] if cursor else 0
-            # The second page names both series after their first check.
+            requests.append(index)
+            # A blocked continuation lets series work run. Its retry then names
+            # both series after their first check, as on an interrupted scan.
+            if requests == [0, 1]:
+                raise invalid('page_refused', 'History temporarily unavailable.')
             body = ('<tr><td>Account</td></tr>' if not index else
                     '<tr><td><a href="/series/comic">Comic</a><a href="/series/novel">Novel</a></td></tr>')
             raw = json.dumps(dict(code=200, data=dict(body=body, pagination=dict(index=index, has_next=index == 0),
@@ -530,10 +535,12 @@ class DownloadIntegrationTests(unittest.TestCase):
         def step():
             return sync(self.adapter, self.library, refresh_lists=False, scan_only=True, all_series=True,
                         scan_limit=10, history_round=start)['refresh']
-        self.assertEqual(step()['series_checks_completed'], 2)
+        first = step()
+        self.assertEqual((first['series_checks_completed'], first['purchase_history']['status']), (2, 'partial'))
         self.adapter.transport.calls.clear()
         self.adapter.transport.episodes['91'].update(free=False, unlocked=True)
         result = step()
+        self.assertEqual(requests, [0, 1, 1])
         self.assertEqual(result['series_checks_completed'], 1)
         self.assertEqual(result['purchase_history']['status'], 'checked')
         self.assertEqual([p for _, p in self.adapter.transport.calls if p.endswith('/episodes')], ['/series/43/episodes'])
