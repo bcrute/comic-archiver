@@ -7,7 +7,7 @@ import time
 import traceback
 import re
 from pathlib import Path
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from urllib.parse import urlsplit
 from . import estimate, sites
 from .publication import PublicationStore as Store
@@ -21,6 +21,8 @@ from .support_log import describe
 from .adapters.pagination import EpisodeCountMismatch
 
 
+# A verified series batch can open the next task only during a short worker handover.
+SCAN_HANDOVER_SECONDS = 30
 MAX_CONSECUTIVE_ASSET_FAILURES = 3
 MAX_DEFERRED_ASSET_FAILURES = 5
 # A short audit or backup holding the library is waited for; failing here would leave the batch without a receipt.
@@ -218,11 +220,59 @@ class DownloadBudget:
         return data
 
 
+def _opening_identity(adapter, inventory, scan_start):
+    # Only the next step of this uninterrupted Start can use the previous closing check.
+    # Never persist the identity or carry it across browser replacement or a long wait.
+    previous = getattr(adapter, '_verified_scan', None)
+    if previous is not None:
+        adapter._verified_scan = None
+    if scan_start and previous:
+        start, root, context, checked, identity = previous
+        if (start == scan_start and root == inventory.root and context is getattr(adapter, 'context', None)
+                and time.monotonic() - checked < SCAN_HANDOVER_SECONDS
+                and inventory.account_binding_state(identity) == 'matches'):
+            logging.getLogger('comic_archive.download').info('series batch: opening_check=previous_batch')
+            return identity
+    return adapter.account_identity()
+
+
+def _verify_series_account(adapter, inventory, budget):
+    budget.enter_phase('authentication')
+    budget.check()
+    identity = adapter.account_identity()
+    if identity != adapter.expected_account_id or inventory.account_binding_state(identity) != 'matches':
+        raise AuthenticationError('The signed-in account changed during the series check.')
+    budget.check()
+
+
+@contextmanager
+def _series_batch(adapter, inventory, budget, counts):
+    """A signed-out episode list can look complete with every purchase locked."""
+    log = logging.getLogger('comic_archive.download')
+    try:
+        with inventory.series_batch():
+            try:
+                yield
+            except ArchiveError as error:
+                # Isolated bad series have already been set aside. Recheck a wider data
+                # failure or a login signal, respecting site refusals and network holds.
+                status = getattr(error, 'source_http_status', None)
+                if status == 401 or (status is None and (
+                        isinstance(error, (AuthenticationError, AccessDenied)) or not stops_the_step(error))):
+                    _verify_series_account(adapter, inventory, budget)
+                raise
+            _verify_series_account(adapter, inventory, budget)
+    except Exception as error:
+        log.info('series batch: discarded=%s reason=%s', counts['series_checks_completed'], type(error).__name__)
+        raise
+    log.info('series batch: verified=%s', counts['series_checks_completed'])
+
+
 def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                        max_pages=None, max_bytes=None, max_seconds=None, free_only=False,
                        min_free_bytes=256 * 1024 * 1024, _refresh=None,
                        download_workers=1, _pipeline=False, _scan_only=False, _session=None,
-                       retry_episode_id=None, failed_wait=False, history_retry=None):
+                       retry_episode_id=None, failed_wait=False, history_retry=None, _scan_start=None):
     from .downloads import adapter_profile, validate_download_workers
     from .network import NetworkPolicyHold, bind_adapter
     bind_adapter(adapter, output)
@@ -336,7 +386,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                 if started_stop_requested(output):
                     # Pause came before this run was recorded and left its stop with the task.
                     raise RunCancelled('This import was stopped; completed archives and cached pages are retained.')
-                identity = adapter.account_identity()
+                identity = _opening_identity(adapter, inventory, _scan_start)
                 inventory.bind_account(identity)
                 adapter.expected_account_id = identity
                 if getattr(adapter, 'supports_series_seed', False) is True:
@@ -362,6 +412,9 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                 if _scan_only:
                     summary['scan_only'] = True
                     checkpoint('limited' if refresh_result.get('state') == 'limited' else 'finished')
+                    if _scan_start and refresh_result.get('series_checks_completed') and summary['status'] == 'finished':
+                        adapter._verified_scan = (_scan_start, inventory.root, getattr(adapter, 'context', None),
+                                                  time.monotonic(), identity)
                     return summary
                 # A worker owns one browser session, including its short-lived fast readers.
                 # A new worker or an interrupted publication must recover from disk again.
@@ -705,12 +758,12 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
             if isinstance(assets,Transport):assets.metrics=previous_transport_metrics
 
 
-def sync(adapter, output=Path("Library"), report=None, categories=None, include_history=False,history_pages=100,history_resume=False,scan_limit=None,refresh_lists=True,scan_only=False,metadata_speed='normal', history_round=None, all_series=False, catalog_round=None, history_retry=None, **options):
+def sync(adapter, output=Path("Library"), report=None, categories=None, include_history=False,history_pages=100,history_resume=False,scan_limit=None,refresh_lists=True,scan_only=False,metadata_speed='normal', history_round=None, all_series=False, catalog_round=None, history_retry=None, scan_start=None, **options):
     """Refresh observed lists and watched series, reserving time to archive.
 
-    Bounded runs spend at most half their time on metadata. Successful series
-    checkpoints persist; later runs continue the scan. Every selected episode
-    still receives fresh authorization before its reader is requested.
+    Mixed runs reserve half their time for saving. Bounded Tapas series tasks
+    publish each group after verifying its account. Later runs continue from
+    the last verified group. Each reader still needs fresh authorization.
     """
     from .discovery import CATEGORIES
     if type(scan_only) is not bool:
@@ -731,6 +784,10 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
         raise ArchiveError('History page limit must be from 1 to 500.')
     if scan_limit is not None and (type(scan_limit) is not int or scan_limit < 1):
         raise ArchiveError('Series scan limit must be a positive integer.')
+    bounded = scan_only and not refresh_lists and scan_limit is not None and scan_limit <= 10
+    if scan_start is not None and (not bounded or not isinstance(scan_start, str) or not 0 < len(scan_start) <= 100):
+        raise ArchiveError('A scan start requires a bounded series-only task.')
+    batched = bounded and callable(getattr(type(adapter), 'inspect_batch_series', None))
     provider = getattr(adapter, 'site', None)
     defaults = provider.lists if isinstance(provider, sites.Site) else CATEGORIES
     categories = list(defaults) if categories is None else categories
@@ -904,21 +961,33 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
         candidates = (inventory.scan_candidates(scan_limit, all_series=all_series) if priority_candidates is None
                       else priority_candidates[:scan_limit])
         scan_counts['series_check_target_count'] = len(candidates)
+        if candidates and batched:
+            with _series_batch(adapter, inventory, budget, scan_counts):
+                scan_series(inventory, budget, run_id, candidates, adapter.inspect_batch_series)
+        elif candidates:
+            scan_series(inventory, budget, run_id, candidates, adapter.inspect_series)
+        if history_skipped and not reading_lists and not scan_counts['series_checks_completed']:
+            # Nothing else was left for this step to do, so the page's own error is the step's.
+            raise history_skipped[0]
+        from .purchase_history import pending as history_pending
+        if not history_retry and not history_pending(inventory) and not any(r.get('catalog_pending') for r in reading_lists):
+            inventory.finish_scan_cycle(all_series=all_series)
+
+    def scan_series(inventory, budget, run_id, candidates, inspect):
         set_aside_streak = []
         def series_checkpoint(series_id, held=False):
             if history_retry:
-                with inventory.db:
+                with inventory.series_write():
                     inventory.db.execute('UPDATE history_retry_series SET checked=1 WHERE id=?', (series_id,))
             if not held:
-                estimate.record_duration(inventory.db, "check", time.monotonic() - check_started)
+                estimate.record_duration(inventory.db, "check", time.monotonic() - check_started, commit=not batched)
                 set_aside_streak.clear()
             scan_counts['series_checks_completed'] += 1
             scan_counts['held_series_checks' if held else 'successful_series_checks'] += 1
             job_progress(inventory.root,run_id,phase='scan',series_id=series_id,**scan_counts)
         def download_ready():
             # The controller drains candidates before its next series step.
-            # Return committed discoveries instead of making their queue wait
-            # behind the rest of this metadata batch, including partial lists.
+            # End the batch early to verify and publish these candidates, including partial lists.
             ready = scan_only and not all_series and not refresh_lists and inventory.has_selected_pending()
             if ready:
                 logging.getLogger('comic_archive.download').info(
@@ -947,6 +1016,9 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                         series_id, type(error).__name__)
             series_checkpoint(series_id, held=True)
         for series in candidates:
+            # Leave time for the closing check on slow connections or unusually long series.
+            if batched and scan_counts['series_checks_completed'] and budget.close_batch():
+                break
             budget.check()
             check_started = time.monotonic()
             job_progress(inventory.root,run_id,phase='scan',series_id=series['id'],**scan_counts)
@@ -955,7 +1027,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                     adapter.seed_series(series['id'], series['title'])
                 extra={'comic_only':True} if (getattr(adapter,'supports_comic_series_classification',False) is True
                         and getattr(adapter,'supports_novels',False) is not True) else {}
-                inspected = adapter.inspect_series(series["id"], strict_order=False,**extra)
+                inspected = inspect(series["id"], strict_order=False,**extra)
             except EpisodeCountMismatch as error:
                 if error.series_id!=series['id']:
                     logging.getLogger('comic_archive.download').info(
@@ -992,7 +1064,8 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                 series_checkpoint(series['id'],held=True)
                 continue
             if inspected.get("authenticated") is not True:
-                # Not signed in is about the account, never one series: the step stops as before.
+                if batched:
+                    raise AuthenticationError('The account could not be verified while checking series.')
                 raise MetadataError("Watched series refresh is incomplete or inconsistent.")
             try:
                 if inspected.get("complete") is not True or inspected.get("source_series_id") != series["id"]:
@@ -1005,12 +1078,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
             series_checkpoint(series['id'])
             if download_ready():
                 break
-        if history_skipped and not reading_lists and not scan_counts['series_checks_completed']:
-            # Nothing else was left for this step to do, so the page's own error is the step's.
-            raise history_skipped[0]
-        from .purchase_history import pending as history_pending
-        if not history_retry and not history_pending(inventory) and not any(r.get('catalog_pending') for r in reading_lists):
-            inventory.finish_scan_cycle(all_series=all_series)
+
     def refresh(inventory, budget, run_id):
         # Establish the persistent cycle before list pagination can exhaust
         # its window; newly observed series then contribute to remaining work.
@@ -1030,6 +1098,9 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
 
         class MetadataBudget:
             enter_phase = budget.enter_phase
+            def close_batch(self):
+                return scan_seconds is not None and time.monotonic() - budget.started >= scan_seconds / 2
+
             def check(self):
                 budget.check()
                 if scan_deadline is not None and time.monotonic() >= scan_deadline:
@@ -1078,6 +1149,8 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
     try:
         if history_retry:
             options['history_retry'] = history_retry
+        if batched and scan_start:
+            options['_scan_start'] = scan_start
         return archive_discovered(adapter, output, report, _refresh=refresh, _scan_only=scan_only, **options)
     finally:
         adapter.metadata_interval = previous

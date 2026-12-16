@@ -350,6 +350,15 @@ class TapasHTTPAdapter:
         if type(strict_order) is not bool or type(comic_only) is not bool:
             raise ArchiveError("Episode ordering validation must be an explicit boolean.")
         self.check_session()
+        return self._inspect_series(key, strict_order, comic_only)
+
+    def inspect_batch_series(self, key, *, strict_order, comic_only=False):
+        """Only the bounded scanner can accept these results after verifying the account again."""
+        if not self.expected_account_id:
+            raise AuthenticationError('Series batches require a verified account.')
+        return self._inspect_series(key, strict_order, comic_only)
+
+    def _inspect_series(self, key, strict_order, comic_only):
         series = self._series_header(key)
         title = title_of(series)
         if comic_only and series.get('book') is True and series.get('comic') is False:

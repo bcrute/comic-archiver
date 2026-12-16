@@ -52,6 +52,7 @@ def submit_job(session, operation, options=None,*,_task_id=None):
         allowed.add('history_pages')
         allowed.add('history_resume')
         allowed.add('history_round')
+        allowed.add('scan_start')
         allowed.add('catalog_round')
         allowed.add('scan_limit')
     if (set(options) - allowed or type(options.get("free_only", False)) is not bool
@@ -64,6 +65,11 @@ def submit_job(session, operation, options=None,*,_task_id=None):
             or type(options.get('refresh_lists',True)) is not bool
             or (not options.get('refresh_lists',True) and (options.get('categories') is not None or options.get('include_history',False)))):
         raise ArchiveError("Unsupported queue job options.")
+    if 'scan_start' in options and (not isinstance(options['scan_start'], str)
+            or not 0 < len(options['scan_start']) <= 100
+            or not options.get('scan_only') or options.get('refresh_lists', True)
+            or type(options.get('scan_limit')) is not int or not 1 <= options['scan_limit'] <= 10):
+        raise ArchiveError('Invalid series scan start.')
     if options.get('history_round') is not None and (not isinstance(options['history_round'], str)
             or not options['history_round'] or len(options['history_round']) > 100 or options.get('include_history')):
         raise ArchiveError('Invalid durable purchase-discovery round.')

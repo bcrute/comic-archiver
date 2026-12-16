@@ -12,7 +12,7 @@ import os
 import secrets
 from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
-WORKER_VERSION = 89
+WORKER_VERSION = 90
 ADMISSION_WAIT_SECONDS = 10
 from pathlib import Path
 from . import sites
@@ -157,6 +157,7 @@ def _execute(adapter, request, *, fast_session=None, upload_first=True, audit_pr
             allowed.add('history_pages')
             allowed.add('history_resume')
             allowed.add('history_round')
+            allowed.add('scan_start')
             allowed.add('catalog_round')
             allowed.add('scan_limit')
         if set(args) - allowed or type(args.get("free_only", False)) is not bool:

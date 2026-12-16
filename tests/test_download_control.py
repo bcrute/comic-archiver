@@ -930,6 +930,7 @@ class ControllerTests(Controller):
         _, request = self.published()
         self.assertEqual(self.status()['lists'], {'checked': 6, 'total': 6, 'since_start': 6})
         self.assertEqual(request['args'], dc.SERIES_CHECK | {'metadata_speed': 'fast',
+                                                           'scan_start': self.state()['stretch_started_at'],
                                                            'history_round': self.state()['round_started_at']})
         self.assertEqual(self.state()['stage'], 'series')
         self.assertEqual(self.status()['phase'], 'series')

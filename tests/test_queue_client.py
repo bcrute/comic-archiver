@@ -8,6 +8,18 @@ from comic_archive.queue_client import submit_job, submit_inspection, task_statu
 
 
 class QueueClientTests(unittest.TestCase):
+    def test_scan_start_is_only_for_bounded_series_tasks(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'worker/requests').mkdir(parents=True)
+            options = dict(scan_only=True, refresh_lists=False, scan_start='start', scan_limit=10)
+            for changes in (dict(scan_only=False), dict(refresh_lists=True), dict(scan_limit=11),
+                            dict(scan_start=[]), dict(scan_start=''), dict(scan_limit=None)):
+                with self.subTest(changes=changes), self.assertRaises(ArchiveError):
+                    submit_job(root, 'sync', options | changes)
+            self.assertEqual(list((root / 'worker/requests').iterdir()), [])
+            submit_job(root, 'sync', options)
+
     def test_cloud_tasks_reject_paths_credentials_and_unbounded_tests_before_queueing(self):
         with tempfile.TemporaryDirectory() as work:
             root=Path(work);(root/'worker/requests').mkdir(parents=True)

@@ -1,5 +1,53 @@
 [
  {
+  "id": "series-batch-checks-every-series",
+  "source": "comic_archive/jobs.py",
+  "old": "scan_series(inventory, budget, run_id, candidates, adapter.inspect_batch_series)",
+  "new": "scan_series(inventory, budget, run_id, candidates, adapter.inspect_series)",
+  "test_file": "test_download_integration.py",
+  "test": "test_series_batch_checks_at_start_and_before_commit_then_shares_the_boundary"
+ },
+ {
+  "id": "series-batch-skips-closing-check",
+  "source": "comic_archive/jobs.py",
+  "old": "            _verify_series_account(adapter, inventory, budget)\n    except Exception as error:",
+  "new": "            pass\n    except Exception as error:",
+  "test_file": "test_download_integration.py",
+  "test": "test_switched_account_discards_holds_and_episode_candidates"
+ },
+ {
+  "id": "series-batch-commits-early",
+  "source": "comic_archive/inventory.py",
+  "old": "if not self._series_batch:\n            self.db.commit()",
+  "new": "if True:\n            self.db.commit()",
+  "test_file": "test_download_integration.py",
+  "test": "test_pause_discards_only_the_unverified_batch_and_resume_checks_again"
+ },
+ {
+  "id": "series-batch-reuses-after-resume",
+  "source": "comic_archive/jobs.py",
+  "old": "start == scan_start and root == inventory.root",
+  "new": "root == inventory.root",
+  "test_file": "test_download_integration.py",
+  "test": "test_series_batch_checks_at_start_and_before_commit_then_shares_the_boundary"
+ },
+ {
+  "id": "series-batch-reuses-after-wait",
+  "source": "comic_archive/jobs.py",
+  "old": "time.monotonic() - checked < SCAN_HANDOVER_SECONDS",
+  "new": "True",
+  "test_file": "test_download_integration.py",
+  "test": "test_series_batch_cannot_open_an_unbound_inspection_or_span_a_long_wait"
+ },
+ {
+  "id": "series-batch-misses-auth-error",
+  "source": "comic_archive/jobs.py",
+  "old": "if status == 401 or (status is None and (",
+  "new": "if False or (status is None and (",
+  "test_file": "test_download_integration.py",
+  "test": "test_auth_error_rechecks_immediately_but_rate_limit_stops_all_requests"
+ },
+ {
   "id": "series-redirect",
   "source": "comic_archive/adapters/tapas.py",
   "old": "            script = script.replace(\"redirect:'error'\", \"redirect:'manual'\")",
@@ -9842,7 +9890,7 @@
  {
   "id": "comic-upgrade-worker-not-replaced",
   "source": "comic_archive/worker.py",
-  "old": "WORKER_VERSION = 89",
+  "old": "WORKER_VERSION = 90",
   "new": "WORKER_VERSION = 82",
   "test_file": "test_app_runtime.py",
   "test": "test_a_running_054_worker_is_replaced_before_it_can_ignore_comic_choices"

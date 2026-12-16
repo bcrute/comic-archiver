@@ -6,6 +6,7 @@ keeps. Nothing here contacts a site or changes a file.
 
 import json
 import math
+from contextlib import nullcontext
 
 # The pace is that of the most recent five minutes of downloading: the newest batches that add up to that much
 # work, so it follows a change of speed within minutes and one quick or slow batch does not swing it.
@@ -106,11 +107,11 @@ def library_paces(db):
     return check or (scan_time / scans if scans else None), save or (download_time / downloads if downloads else None)
 
 
-def record_duration(db, phase, seconds):
+def record_duration(db, phase, seconds, *, commit=True):
     """Keep a moving average of completed work. Idle time between items is excluded."""
     if seconds <= 0 or not math.isfinite(seconds):
         return
     prior = measured_pace(db, phase)
     average = seconds if prior is None else prior + (seconds - prior) / 5
-    with db:
+    with db if commit else nullcontext():
         db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', ('pace_' + phase, str(average)))

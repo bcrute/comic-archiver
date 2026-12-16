@@ -18,6 +18,7 @@ from comic_archive import download_control
 from comic_archive.adapters.tapas_http import TapasHTTPAdapter
 from comic_archive.archive import episode_archives, sidecar_path, verify
 from comic_archive.inventory import Inventory
+from comic_archive.jobs import sync
 from comic_archive.errors import AccessDenied, AuthenticationError
 from comic_archive.models import ArchiveError
 from comic_archive.run_receipts import failure_result
@@ -144,6 +145,112 @@ class DownloadIntegrationTests(unittest.TestCase):
         self.last_task = None
         # The ordinary downloader's pace; Go at each speed is driven below.
         (self.session / 'download-speed').write_text('medium\n')
+
+    def seed_batch(self):
+        with Inventory(self.library) as inventory:
+            for key in ('42', '43'):
+                inventory.observe(key, 'Original', [], 'subscribed')
+
+    def scan(self, start='first', limit=10, all_series=True):
+        return sync(self.adapter, self.library, scan_only=True, refresh_lists=False,
+                    all_series=all_series, scan_limit=limit, scan_start=start)
+
+    def account_reads(self):
+        return self.adapter.transport.calls.count(('tapas.io', '/who-am-i'))
+
+    def test_series_batch_checks_at_start_and_before_commit_then_shares_the_boundary(self):
+        self.seed_batch()
+        self.scan()
+        self.assertEqual(self.account_reads(), 2)
+        self.assertEqual(self.adapter.transport.calls[-1], ('tapas.io', '/who-am-i'))
+        self.scan()
+        self.assertEqual(self.account_reads(), 3)
+        self.scan(start='resumed')
+        self.assertEqual(self.account_reads(), 5)
+        self.adapter.context = object()
+        self.scan(start='resumed')
+        self.assertEqual(self.account_reads(), 7)
+        self.adapter.inspect_series('42')
+        self.assertEqual(self.account_reads(), 8)
+
+    def test_signed_out_series_batch_is_invisible_and_retried_from_last_verified_series(self):
+        self.seed_batch()
+        self.scan(limit=1)
+        get = self.adapter.transport.get
+        def sign_out(url, **kwargs):
+            if urlsplit(url).path == '/who-am-i':
+                with Inventory(self.library, read_only=True) as inventory:
+                    self.assertEqual(inventory.db.execute('SELECT COUNT(*) FROM series_scans').fetchone()[0], 1)
+                    self.assertEqual(inventory.db.execute('SELECT COUNT(DISTINCT series_id) FROM episodes').fetchone()[0], 1)
+                return envelope({'user': None})
+            return get(url, **kwargs)
+        with patch.object(self.adapter.transport, 'get', sign_out), self.assertRaises(AuthenticationError):
+            self.scan()
+        with Inventory(self.library) as inventory:
+            self.assertEqual(len(inventory.scan_candidates(all_series=True)), 1)
+        result = self.scan()
+        self.assertEqual(result['refresh']['series_checks_completed'], 1)
+        self.assertEqual(self.account_reads(), 4)
+
+    def test_switched_account_discards_holds_and_episode_candidates(self):
+        self.seed_batch()
+        get = self.adapter.transport.get
+        def switch(url, **kwargs):
+            if urlsplit(url).path == '/series/43/episodes':
+                self.adapter.transport.account = 12
+                raise ArchiveError('Unreadable list')
+            return get(url, **kwargs)
+        with patch.object(self.adapter.transport, 'get', switch), self.assertRaises(AuthenticationError):
+            self.scan()
+        with Inventory(self.library, read_only=True) as inventory:
+            self.assertIsNone(inventory.db.execute('SELECT 1 FROM episodes').fetchone())
+            self.assertIsNone(inventory.db.execute('SELECT 1 FROM series_scan_gaps').fetchone())
+            self.assertIsNone(inventory.db.execute('SELECT 1 FROM series_scans').fetchone())
+
+    def test_auth_error_rechecks_immediately_but_rate_limit_stops_all_requests(self):
+        self.seed_batch()
+        for status, extra in ((401, 2), (429, 1)):
+            error = ArchiveError('Stopped')
+            error.source_http_status = status
+            before = self.account_reads()
+            with patch.object(self.adapter, 'inspect_batch_series', side_effect=error) as read, self.assertRaises(ArchiveError):
+                self.scan()
+            read.assert_called_once()
+            self.assertEqual(self.account_reads(), before + extra)
+
+    def test_pause_discards_only_the_unverified_batch_and_resume_checks_again(self):
+        from comic_archive.cancellation import RunCancelled
+        self.seed_batch()
+        inspect = self.adapter.inspect_batch_series
+        def stop(key, **kwargs):
+            if key == '43':
+                raise RunCancelled('Pause')
+            return inspect(key, **kwargs)
+        with patch.object(self.adapter, 'inspect_batch_series', stop):
+            self.assertEqual(self.scan()['status'], 'cancelled')
+        self.assertEqual(self.account_reads(), 1)
+        with Inventory(self.library, read_only=True) as inventory:
+            self.assertIsNone(inventory.db.execute('SELECT 1 FROM episodes').fetchone())
+            self.assertIsNone(inventory.db.execute('SELECT 1 FROM series_scans').fetchone())
+        self.assertEqual(self.scan()['refresh']['series_checks_completed'], 2)
+        self.assertEqual(self.account_reads(), 3)
+
+    def test_series_batch_cannot_open_an_unbound_inspection_or_span_a_long_wait(self):
+        self.seed_batch()
+        with self.assertRaises(AuthenticationError):
+            self.adapter.inspect_batch_series('42', strict_order=False)
+        self.assertEqual(self.account_reads(), 0)
+        self.scan()
+        with patch('comic_archive.jobs.SCAN_HANDOVER_SECONDS', 0):
+            self.scan()
+        self.assertEqual(self.account_reads(), 4)
+
+    def test_batch_ends_early_for_downloads_after_verified_series(self):
+        self.seed_batch()
+        result = self.scan(all_series=False)
+        self.assertEqual(result['refresh']['series_checks_completed'], 1)
+        self.assertGreater(result['pending_episode_count'], 0)
+        self.assertEqual(self.account_reads(), 2)
 
     def start(self):
         download_control.start(self.session, self.library)

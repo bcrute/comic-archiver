@@ -621,7 +621,8 @@ def _next_history_retry(db, value, session, library):
     value['episodes_waiting'] = len(episodes)
     if checking:
         value['stage'] = 'series'
-        _reserve(db, 'series', 'sync', SERIES_CHECK | dict(history_retry=token, history_round=value['round_started_at'],
+        _reserve(db, 'series', 'sync', SERIES_CHECK | dict(scan_start=value['stretch_started_at'],
+                                                           history_retry=token, history_round=value['round_started_at'],
                                                            all_series=list_only, metadata_speed=speed))
     elif episodes:
         value['stage'] = 'archive'
@@ -673,7 +674,7 @@ def _next(db, value, session, library):
         if value['stage'] == 'lists':
             _reserve(db, 'list', 'sync', LIST_READ | {'categories': [unread[0]]} | discovery)
         elif value['stage'] == 'series':
-            _reserve(db, 'series', 'sync', SERIES_CHECK | {'metadata_speed': speed} | discovery)
+            _reserve(db, 'series', 'sync', SERIES_CHECK | {'metadata_speed': speed, 'scan_start': value['stretch_started_at']} | discovery)
         else:
             # The next Go is separate and explicit. No reader or transfer job
             # can be reserved by a discovery-only round, which leaves the refused
@@ -689,7 +690,7 @@ def _next(db, value, session, library):
     elif value['stage'] == 'lists':
         _reserve(db, 'list', 'sync', LIST_READ | {'categories': [unread[0]]} | discovery)
     elif value['stage'] == 'series':
-        _reserve(db, 'series', 'sync', SERIES_CHECK | {'metadata_speed': speed} | discovery)
+        _reserve(db, 'series', 'sync', SERIES_CHECK | {'metadata_speed': speed, 'scan_start': value['stretch_started_at']} | discovery)
     else:
         _reserve(db, 'audit', 'audit_account', {})
 

@@ -9,6 +9,7 @@ import re
 import secrets
 import sqlite3
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -93,6 +94,7 @@ class Inventory:
         require_location(self.root)
         self.lock = None
         self.db = None
+        self._series_batch = False
         state = self.root / ".archive-state"
         path = state / "inventory.sqlite3"
         if any(p.is_symlink() for p in (path, *path.parents)):
@@ -255,6 +257,39 @@ class Inventory:
             raise AuthenticationError('This library belongs to another account; use its session or a separate output library.')
         return 'matches'
 
+    @contextmanager
+    def series_batch(self):
+        """Keep one bounded group private until its closing account check passes."""
+        if self.db.in_transaction:
+            raise ArchiveError('Cannot start a series batch during another inventory update.')
+        with self.db:
+            self.db.execute('BEGIN')
+            self._series_batch = True
+            try:
+                yield
+            finally:
+                self._series_batch = False
+
+    @contextmanager
+    def series_write(self):
+        # A malformed series must still roll back independently inside a batch.
+        if not self._series_batch:
+            with self.db:
+                yield
+            return
+        self.db.execute('SAVEPOINT series_write')
+        try:
+            yield
+        except BaseException:
+            self.db.execute('ROLLBACK TO series_write')
+            raise
+        finally:
+            self.db.execute('RELEASE series_write')
+
+    def _commit_series(self):
+        if not self._series_batch:
+            self.db.commit()
+
     def observe(self, series_id, title, episodes, provenance, observed_at=None):
         if not observed_id(series_id) or not isinstance(title, str):
             raise MetadataError("Inventory needs an observed numeric series ID and title.")
@@ -265,11 +300,11 @@ class Inventory:
         last_seen = seen
         if old and observation_time(old['last_seen']) > seen_time:
             last_seen, title = old['last_seen'], old['title']
-        self.db.execute("""INSERT INTO series VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET title=excluded.title, provenance=excluded.provenance, last_seen=excluded.last_seen""",
-            (series_id, title, json.dumps(origins), seen, last_seen))
-        seen_ids = set()
-        with self.db:
+        with self.series_write():
+            self.db.execute("""INSERT INTO series VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET title=excluded.title, provenance=excluded.provenance, last_seen=excluded.last_seen""",
+                (series_id, title, json.dumps(origins), seen, last_seen))
+            seen_ids = set()
             from .download_selection import remember_paid_series
             remember_paid_series(self.db, series_id)
             for item in episodes:
@@ -774,7 +809,7 @@ class Inventory:
         self.db.execute('INSERT INTO series_scan_gaps VALUES (?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET '
             'observed_at=excluded.observed_at,code=excluded.code,observed_count=excluded.observed_count,reported_count=excluded.reported_count',
             (key,timestamp(),f'metadata_http_{http_status}',None,None))
-        self.db.commit()
+        self._commit_series()
 
     def record_novel_series_hold(self,key):
         if (not observed_id(key)
@@ -783,7 +818,7 @@ class Inventory:
         self.db.execute('INSERT INTO series_scan_gaps VALUES (?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET '
             'observed_at=excluded.observed_at,code=excluded.code,observed_count=excluded.observed_count,reported_count=excluded.reported_count',
             (key,timestamp(),'unsupported_novel_series',None,None))
-        self.db.commit()
+        self._commit_series()
 
     def record_series_set_aside(self,key):
         """One series' own data could not be read. It is held as incomplete for this round, and checked after the rest."""
@@ -793,11 +828,11 @@ class Inventory:
         self.db.execute('INSERT INTO series_scan_gaps VALUES (?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET '
             'observed_at=excluded.observed_at,code=excluded.code,observed_count=excluded.observed_count,reported_count=excluded.reported_count',
             (key,timestamp(),SET_ASIDE,None,None))
-        self.db.commit()
+        self._commit_series()
 
     def forget_series_set_aside(self,keys):
         """Undo set-asides that turned out to be one wider fault, so the step stops on it as before."""
-        with self.db:
+        with self.series_write():
             for key in keys:
                 self.db.execute('DELETE FROM series_scan_gaps WHERE series_id=? AND code=?',(key,SET_ASIDE))
 
@@ -821,7 +856,7 @@ class Inventory:
             (key,now,COUNT_DIFFERS if settled else 'pagination_count_mismatch',observed_count,reported_count))
         if settled:
             self.db.execute('INSERT INTO series_scans VALUES (?,?) ON CONFLICT(series_id) DO UPDATE SET observed_at=excluded.observed_at',(key,now))
-        self.db.commit()
+        self._commit_series()
         log=logging.getLogger('comic_archive.download')
         if settled:
             log.info('series list accepted: series=%s listed_episodes=%s reported_episodes=%s reason=same_counts_on_a_later_check',
@@ -839,7 +874,7 @@ class Inventory:
             raise MetadataError('Cannot record a scan of an unknown series.')
         self.db.execute('INSERT INTO series_scans VALUES (?,?) ON CONFLICT(series_id) DO UPDATE SET observed_at=excluded.observed_at',(key,timestamp()))
         self.db.execute('DELETE FROM series_scan_gaps WHERE series_id=?',(key,))
-        self.db.commit()
+        self._commit_series()
 
     def finish_scan_cycle(self, *, all_series=False):
         retry = None if all_series else self._completion_retry_candidates()
