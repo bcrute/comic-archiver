@@ -99,6 +99,11 @@ checks Subscribed, Updated and Recent. This can take hours. Turn it off for a
 purchase-history-only check. The app remembers your choice. Both modes keep
 the same paid-only file choices, including free companions in a series with a permanent unlock.
 
+If Tapas loses your place, **Restoring purchase history** shows how many pages
+the app has revisited to reach the saved position. It keeps the series it found.
+If purchases repeat across pages or disappear during recovery, open **Details**
+after the scan and choose **Retry purchase history** to check again.
+
 ### Optional episode extras
 
 On a provider's dashboard card, open **Download: All types** (or its current
