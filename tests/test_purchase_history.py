@@ -124,6 +124,8 @@ class PurchaseHistoryTests(unittest.TestCase):
             with self.subTest(conflict=conflict), tempfile.TemporaryDirectory() as folder, Inventory(folder) as inventory:
                 inventory.bind_account('synthetic-account')
                 self.checked_series(inventory)
+                # Both series exist. A join on the ID alone cannot rule out the stale mapping.
+                self.checked_series(inventory, '2', self.older)
                 tapas_catalog.remember_list_link(inventory.db, self.started if conflict else 'other', self.first, '2')
                 self.adapter.purchase_history_page.return_value = self.old_page()
                 self.adapter.purchase_series_identity.reset_mock()

@@ -419,6 +419,40 @@ class DownloadIntegrationTests(unittest.TestCase):
             self.assertTrue(any(p.suffix == '.epub' for p in library_archives(self.library)))
             self.assertEqual(verify(self.library, decode_images=True), [])
 
+    def test_history_after_a_scan_reuses_the_paid_series_and_rechecks_the_free_one(self):
+        from comic_archive import tapas_catalog
+        from comic_archive.adapters.tapas_history import read_page
+        start = '2025-05-01T12:00:00Z'
+        self.seed_batch()
+        with Inventory(self.library) as inventory:
+            inventory.bind_account('11')
+            inventory.begin_scan_cycle()
+            for key, slug in [('42', 'comic'), ('43', 'novel')]:
+                tapas_catalog.remember_list_link(inventory.db, start, 'https://tapas.io/series/' + slug, key)
+        self.adapter.supports_history_timing = True
+        def history(cursor, *, round_started_at):
+            index = cursor['index'] if cursor else 0
+            # The second page names both series after their first check.
+            body = ('<tr><td>Account</td></tr>' if not index else
+                    '<tr><td><a href="/series/comic">Comic</a><a href="/series/novel">Novel</a></td></tr>')
+            raw = json.dumps(dict(code=200, data=dict(body=body, pagination=dict(index=index, has_next=index == 0),
+                transactions=[dict(id=index+1, created_date='2024-04-01T00:00:00Z')]))).encode()
+            return read_page(raw, index, round_started_at=round_started_at)
+        self.adapter.purchase_history_page = history
+        def step():
+            return sync(self.adapter, self.library, refresh_lists=False, scan_only=True, all_series=True,
+                        scan_limit=10, history_round=start)['refresh']
+        self.assertEqual(step()['series_checks_completed'], 2)
+        self.adapter.transport.calls.clear()
+        self.adapter.transport.episodes['91'].update(free=False, unlocked=True)
+        result = step()
+        self.assertEqual(result['series_checks_completed'], 1)
+        self.assertEqual(result['purchase_history']['status'], 'checked')
+        self.assertEqual([p for _, p in self.adapter.transport.calls if p.endswith('/episodes')], ['/series/43/episodes'])
+        with Inventory(self.library, read_only=True) as inventory:
+            self.assertEqual(inventory.db.execute("SELECT access_state FROM episodes WHERE id='91'").fetchone()[0],
+                             'tapas_unlocked')
+
     def test_purchase_history_retry_saves_only_the_new_match(self):
         self.exercise_purchase_history_retry(False)
 
