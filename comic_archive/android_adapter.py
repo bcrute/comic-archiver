@@ -22,6 +22,7 @@ against the stand-in site before beta; each fails closed into honest blockers, n
 """
 import re
 from html.parser import HTMLParser
+from itertools import pairwise
 from urllib.parse import urljoin, urlsplit
 
 from . import sites
@@ -141,7 +142,7 @@ class ReadingListHTML(HTMLParser):
         if (data.strip() == 'No updated series' and any(
                 tag == 'ul' and 'content-list-wrap' in (attrs.get('class') or '').split()
                 and 'page-empty' in (child.get('class') or '').split()
-                for (tag, attrs), (_, child) in zip(self._stack, self._stack[1:]))):
+                for (tag, attrs), (_, child) in pairwise(self._stack))):
             self.no_updates = True
         if self._card is not None:
             self._card['title'].append(data)
