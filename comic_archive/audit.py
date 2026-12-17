@@ -82,6 +82,31 @@ def _site(rows, portable):
     return found.pop() if len(found) == 1 else 'mixed' if found else sites.DEFAULT.key
 
 
+def finish_download(output, *, progress=None):
+    """Reconcile changed files before counting results, keeping the same writer lock throughout."""
+    started = time.monotonic_ns()
+    if not (Path(output) / '.archive-state/inventory.sqlite3').is_file():
+        raise ArchiveError('Cannot finish without the saved library index.')
+    with Inventory(output) as inventory:
+        verified = inventory.reconcile(progress=progress)
+        reconciled = time.monotonic_ns()
+        result = check_completion(output)
+        result['repairable_files'] = sum(
+            row.get('status') == 'queued' and row.get('error_code') in {
+                'archive_missing', 'archive_corrupt', 'archive_path_invalid', 'archive_identity_mismatch'}
+            for row in inventory.pending())
+        now = time.monotonic_ns()
+        timing = dict(checked_at=result['checked_at'], saved_files=(reconciled - started) // 1_000_000,
+                      completion=(now - reconciled) // 1_000_000, content_checks=verified,
+                      repairable_files=result['repairable_files'])
+        with inventory.db:
+            inventory.db.execute("INSERT OR REPLACE INTO settings VALUES ('last_file_check',?)",
+                                 (json.dumps(timing),))
+        logging.getLogger(DOWNLOAD_LOG).info('completion: saved_files_ms=%d inventory_ms=%d repairable_files=%d',
+                                             timing['saved_files'], timing['completion'], timing['repairable_files'])
+        return result
+
+
 def check_completion(output):
     """Finish from recorded results; unchanged archive contents are not reread.
 

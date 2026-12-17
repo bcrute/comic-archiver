@@ -526,6 +526,12 @@ def _settle(db, value, task, response, session):
         if not isinstance(result, dict) or 'status' in result:
             _failed(value, 'task_result_invalid')
             return
+        # Only the ordinary file queue can take on newly missing files. A dedicated
+        # history retry must never expand its scope. A second failed check holds.
+        repair = (not value['history_retry'] and value['audit'] is None
+                  and result.get('completion_check_passed') is False
+                  and result.get('inventory_index_problem_count') == 0
+                  and type(result.get('repairable_files')) is int and result['repairable_files'] > 0)
         value['history_retry'] = None
         value['audit'] = {key: result[key] for key in AUDIT_KEYS if type(result.get(key)) is int and result[key] >= 0}
         LOG.info('download: the check counted ' + ', '.join(f'{key} {n}' for key, n in sorted(value['audit'].items())))
@@ -539,6 +545,9 @@ def _settle(db, value, task, response, session):
         if (inventory_check or legacy_check) and all(
                 type(result.get(key)) is int and result[key] == (cannot if key == MISSING else 0) for key in keys):
             value.update(stage='finished', status='finished', code=None, wait_until=None)
+        elif repair:
+            LOG.info('download: retrying missing saved files once, count=%d', result['repairable_files'])
+            value.update(stage='archive', episodes_waiting=result['repairable_files'])
         else:
             _hold(value, 'archive_incomplete')
         return
@@ -1098,7 +1107,7 @@ def start(session, library=Path('Library'), *, list_only=False):
     """Go: continue from wherever the download stopped, start a new round after a finished one, or begin."""
     def go(db, value, root):
         outstanding = _outstanding(db)  # A damaged step is part of the controller record.
-        if value and value['history_retry']:
+        if value and value['history_retry'] and list_only == bool(value['list_only']):
             if value['status'] not in ('running', 'waiting'):
                 _forgiven(value)
                 value.update(status='running', stretch_started_at=_stamp(), code=None, wait_until=None)
@@ -1123,6 +1132,10 @@ def start(session, library=Path('Library'), *, list_only=False):
         if value['status'] in ('running', 'waiting'):
             LOG.info(f"download: Go while already {value['status']}")
             return
+        if value['history_retry'] and outstanding is not None:
+            raise LibraryBusy('Wait for the current purchase-history check to stop before switching download modes.')
+        # A mode change ends the dedicated retry. The history checkpoint in the library remains available
+        # to the normal round, which can save its already eligible episodes first.
         resume_list = value['list_only'] and value['stage'] in ('lists', 'series')
         # A list round saves nothing, so the retry a held check is owed waits for the Go after it.
         owed = bool(value['retry_owed']) or value['code'] == 'archive_incomplete'
@@ -1142,7 +1155,7 @@ def start(session, library=Path('Library'), *, list_only=False):
                 elif episodes:
                     value['stage'] = 'archive'
         value.update(status='running', code=None, wait_until=None, finished_scope_changed=0, stretch_started_at=now, idle_waits=0,
-                     list_only=int(list_only), retry_owed=int(list_only and owed), steps_since_start=0,
+                     list_only=int(list_only), history_retry=None, retry_owed=int(list_only and owed), steps_since_start=0,
                      network_waits=0, source_probes=0, failed_retries=0)
         if value['go_after'] and _now() < _instant(value['go_after']):
             # The site's own wait still runs; Go cannot cut it short, only start when it ends. It is kept, so a

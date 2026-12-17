@@ -48,6 +48,10 @@ class PipeUpload:
         from .cloud import _environment
         self.transfer, self.size = transfer, size
         self.error = None
+        self.cancelled = False
+        self.closed = False
+        # Stopping rclone and closing its pipes happen once, whichever thread gets there first.
+        self.lock = threading.Lock()
         self.stop = threading.Event()
         transfer.guard.check()
         self.logs = [tempfile.TemporaryFile(), tempfile.TemporaryFile()]
@@ -80,23 +84,37 @@ class PipeUpload:
             self.error = error
             self._terminate()
 
+    def _stopped(self):
+        """A cancel or network-policy hold, not the exit it caused, is why the upload stopped."""
+        if self.cancelled: raise ArchiveError('Streaming upload canceled; cached pages are retained.')
+        if self.error is not None: raise self.error
+
     def _terminate(self):
-        if self.process.poll() is None:
-            try:
-                self.process.terminate()
-                self.process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.process.kill(); self.process.wait(timeout=3)
-            except ProcessLookupError:
-                pass
+        with self.lock:
+            if self.process.poll() is None:
+                try:
+                    self.process.terminate()
+                    self.process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.process.kill(); self.process.wait(timeout=3)
+                except ProcessLookupError:
+                    pass
+
+    def cancel(self):
+        """Stop rclone from any thread. The pipes stay open for the thread still writing; it closes them."""
+        self.cancelled = True
+        self.stop.set()
+        self._terminate()
 
     def write(self, data):
         remaining = memoryview(data)
         deadline = time.monotonic() + 65
         while remaining:
-            if self.error is not None: raise self.error
+            self._stopped()
             self.transfer.guard.check()
             if self.process.poll() is not None:
+                # The watcher sets its hold before it stops rclone, so this second look sees it.
+                self._stopped()
                 from .cloud_errors import transfer_failure
                 raise transfer_failure(self.logs[1], self.process.returncode)
             if time.monotonic() >= deadline:
@@ -108,6 +126,8 @@ class PipeUpload:
             except BlockingIOError:
                 size = 0
             except OSError as error:
+                # A cancel or hold that stopped rclone just now is the reason.
+                self._stopped()
                 # rclone exited before this write (EINVAL on Windows): the checks at the top of the loop say why.
                 if error.errno not in (errno.EPIPE, errno.EINVAL): raise
                 size = 0
@@ -119,7 +139,7 @@ class PipeUpload:
     def finish(self):
         self.process.stdin.close()
         try:
-            if self.error is not None: raise self.error
+            self._stopped()
             from .cloud import transfer_timeout
             # Given its size, rclone sends the whole file only now: a large one gets longer to finish.
             try:
@@ -128,16 +148,19 @@ class PipeUpload:
                 # Out of time is a connection that failed, like any other: the episode is kept and sent again.
                 from .cloud_errors import CloudTransferError
                 raise CloudTransferError('cloud_connection') from None
+            self._stopped()
             if code:
                 from .cloud_errors import transfer_failure
                 raise transfer_failure(self.logs[1], code)
-            if self.error is not None: raise self.error
         finally:
             self.close()
 
     def close(self):
         self.stop.set()
         self._terminate()
+        with self.lock:
+            if self.closed: return
+            self.closed = True
         if not self.process.stdin.closed: self.process.stdin.close()
         self.watcher.join(timeout=10)
         for log in self.logs: log.close()
@@ -346,7 +369,8 @@ class StreamingEpisode:
     def close(self):
         with self.condition:
             self.stopped = True; self.condition.notify_all()
-        if self.pipe is not None: self.pipe.close()
+        # The assembly thread may still be writing to the pipe: it is stopped here and closed by that thread.
+        if self.pipe is not None: self.pipe.cancel()
         self.thread.join(timeout=15)
         if self.thread.is_alive():
             raise ArchiveError('Streaming writer is still stopping; retry after it finishes.')

@@ -303,6 +303,14 @@ def space_row(estimate, to_cloud=False):
     return text, short
 
 
+def file_check_progress(p):
+    if (p.get('phase') != 'verify' or p.get('status') != 'running'
+            or p.get('audit_stage') not in ('records', 'folders', 'locations', 'receipts')):
+        return ''
+    elapsed = number(p.get('audit_elapsed_seconds'))
+    return say('dashboard.checking_saved_files') + (f' · {duration(elapsed)}' if elapsed else '')
+
+
 def step_progress(p):
     """The step being worked on, as plainly as the dashboard puts it."""
     if not isinstance(p, dict) or p.get('status') != 'running' or p.get('cancellation_requested'):
@@ -310,6 +318,8 @@ def step_progress(p):
     if p.get('phase') == 'scan' and type(p.get('series_check_target_count')) is int:
         return say('dashboard.checked_of_series_in_this_step', n=display(p.get('series_checks_completed')), n2=display(p['series_check_target_count']))
     if p.get('phase') == 'verify':
+        if text := file_check_progress(p):
+            return text
         stage = p.get('audit_stage')
         if stage == 'discovering':
             return say('dashboard.finding_saved_archives_on_this_device')
@@ -579,10 +589,12 @@ def series_left_out(status):
 def card_work(state, list_only):
     """Display the work this mode will actually do, using each activity's own pace."""
     estimate = ((state.status or {}).get('estimate') or {}) if state else {}
+    account = (state.account or {}) if state else {}
+    if account.get('history_retry_active'):
+        return {}  # The ordinary queue cannot estimate a dedicated purchase-history retry.
     work = estimate.get('work')
     if work is None:
         return None
-    account = state.account or {}
     result = {}
     if (not (account.get('configured') or state.status.get('session_configured')) or
             account.get('status') == 'finished' or account.get('code') == 'archive_incomplete'):
@@ -626,6 +638,13 @@ def card_summary(s=None, v=None):
     facts = {row['name']: dict(row) for row in v['rows']}
     label, tone = v['state'], v['tone']
     account = s.account or {}
+    purchase = account.get('purchase_history')
+    purchase = purchase if isinstance(purchase, dict) else {}
+    progress = (s.status or {}).get('progress')
+    progress = progress if isinstance(progress, dict) else {}
+    checking_history = account.get('phase') in ('lists', 'series') and (
+        progress.get('phase') == 'purchase_history' and progress.get('status') == 'running'
+        or account.get('history_retry_active') and purchase.get('status') in (None, 'pending'))
     running = s.loaded and s.status is not None and account.get('status') == 'running'
     if running and v['state'] not in (say('dashboard.reconnecting'), say('cloud.sign_in_needed'), say('dashboard.signing_in')):
         retry = account.get('retry')
@@ -633,8 +652,10 @@ def card_summary(s=None, v=None):
             text = say('dashboard.waiting_for_wi_fi') if v['allow_visible'] else say('dashboard.waiting_to_retry_automatically')
             text = v.get('image_retry') or v.get('source_retry') or text
             label, tone = say('dashboard.waiting'), 'working'
-        elif account.get('history_retry_active') and account.get('phase') == 'series':
-            text = say('dashboard.checking_purchase_history')
+        elif checking_files := file_check_progress(progress):
+            text, label = checking_files, say('downloads.working')
+        elif checking_history:
+            text, label = purchase_history_progress(purchase), say('downloads.working')
         elif v['live_waiting']:
             text, label = say('dashboard.waiting_for_an_update'), say('dashboard.waiting')
         elif account.get('list_only'):
@@ -665,6 +686,8 @@ def card_summary(s=None, v=None):
         for name in (say('dashboard.time_left'), say('dashboard.space'), say('dashboard.download_speed')):
             facts[name].update(value=NONE, tip='', warning=False)
         estimate = {}
+    elif running and checking_history:
+        facts[say('dashboard.download_speed')].update(value=NONE, tip='', warning=False)
     if account.get('status') == 'finished' or (account.get('status') == 'held' and account.get('code') == 'archive_incomplete'):
         facts[say('dashboard.time_left')].update(value=NONE, tip='')
         facts[say('dashboard.space')].update(value=NONE, tip='', warning=False)
@@ -705,6 +728,18 @@ def card_summary(s=None, v=None):
 def card_rows(values=None):
     values = values or {}
     return [dict(name=name, value=values.get(name, NONE), warning=False, tip='') for name in CARD_FIELDS]
+
+
+def history_pages(purchase):
+    pages = number(purchase.get('pages'))
+    if pages == 1:
+        return say('dashboard.one_history_page_read')
+    return say('dashboard.history_pages_read', pages=display(pages)) if pages else ''
+
+
+def purchase_history_progress(purchase):
+    pages = history_pages(purchase)
+    return say('dashboard.purchase_history') + ' · ' + pages if pages else say('dashboard.checking_purchase_history')
 
 
 def updating(s):
@@ -752,7 +787,7 @@ def view(s, now):
     else:
         v['action'], v['action_enabled'] = 'go', v['go_enabled']
         v['action_text'] = say('dashboard.continue') if account_status in ('stopped', 'held') else say('dashboard.start')
-        if account.get('list_only'):
+        if account.get('list_only') and not account.get('history_retry_active'):
             v['action_text'] = say('dashboard.start')
     v['allow_visible'] = network_held
     v['allow_enabled'] = not s.busy
@@ -976,7 +1011,7 @@ def view(s, now):
         notes.append(say('dashboard.purchase_history_not_checked'))
     if site == 'Tapas' and isinstance(purchase, dict):
         if purchase.get('status') == 'pending':
-            notes.append(say('dashboard.checking_purchase_history'))
+            notes.append(purchase_history_progress(purchase))
         elif purchase.get('status') == 'partial':
             reasons = {'history_view_unverified': say('dashboard.purchase_history_view_could_not_be'),
                        'history_rows_unverified': say('dashboard.purchase_history_entries_need_another_check'),
@@ -986,7 +1021,11 @@ def view(s, now):
                        'history_checkpoint_unreadable': say('dashboard.purchase_history_progress_could_not_be'),
                        'history_reader_unavailable': say('dashboard.purchase_history_checking_is_unavailable_in')}
             notes.append(reasons.get(purchase.get('code'), say('dashboard.purchase_history_check_incomplete')))
+            if pages := history_pages(purchase):
+                notes.append(pages)
     details = ([say('dashboard.unlocked_may_be_missing')] if v.get('history_gap') else []) + notes
+    if account.get('history_retry_active') and account.get('list_only'):
+        details.append(say('dashboard.save_listed_episodes_during_history'))
     titles = status.get('unsupported_titles')
     if titles:
         details.extend([say('dashboard.unsupported_format'), *titles])

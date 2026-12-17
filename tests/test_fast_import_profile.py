@@ -45,7 +45,8 @@ class FastImportTests(unittest.TestCase):
                                      'args': {'speed': 'fast', 'max_pages': 12, 'max_bytes': 900, 'max_seconds': 5}})
         factory.assert_called_once_with(worker.session, 'firefox', headless=True)
         self.assertEqual(result, {'status': 'limited'})
-        self.assertEqual(archive.call_args.kwargs, {'limit': 200, 'max_pages': 12, 'max_bytes': 900,
+        self.assertIs(archive.call_args.kwargs['_session'], worker)
+        self.assertEqual(archive.call_args.kwargs, {'_session': worker, 'limit': 200, 'max_pages': 12, 'max_bytes': 900,
                                                    'max_seconds': 5, 'download_workers': 64})
         self.assertIs(archive.call_args.args[0], factory.return_value.__enter__.return_value)
 

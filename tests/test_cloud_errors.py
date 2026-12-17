@@ -43,6 +43,24 @@ class CloudErrorTests(unittest.TestCase):
         # An ambiguous "quota" message does not distinguish storage from API limits.
         self.assertEqual(safe_code(transfer_failure(io.BytesIO(b'quota exceeded PRIVATE'), 7)), 'cloud_unknown')
 
+    def test_the_error_rclone_stopped_on_decides_over_errors_it_retried(self):
+        expired = b'ERROR : PRIVATE_PATH: expired_auth_token (401 PRIVATE)\n'
+        # B2 sign-ins expire and rclone signs in again: a later temporary failure is waited out, not a repair.
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(expired + b'Failed to copy: i/o timeout\n'), 5)),
+                         'cloud_connection')
+        # The same when rclone's own timeout ran out and it exited 1.
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(expired + b'Failed to copy: i/o timeout\n'), 1)),
+                         'cloud_connection')
+        # A reason on the last line decides, whatever came before and whatever the exit code.
+        for exit_code in (1, 5, 7):
+            with self.subTest(exit_code=exit_code):
+                capped = io.BytesIO(expired + b'Failed to copy: storage_cap_exceeded (403 PRIVATE)\n')
+                self.assertEqual(safe_code(transfer_failure(capped, exit_code)), 'cloud_cap')
+        # Earlier lines still give the reason when the last names none and rclone did not call it temporary.
+        quota = b'ERROR : PRIVATE_PATH: storageQuotaExceeded\nFailed to copy: PRIVATE\n'
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(quota), 7)), 'cloud_space')
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(quota), 5)), 'cloud_connection')
+
     def test_network_failures_wait_and_retry_instead_of_holding_the_download(self):
         for reason in (
                 'Failed to copy: Post "https://pod-000-1234-05.backblaze.com/b2api/v2/b2_upload_file": read tcp 10.0.0.2:52044->1.2.3.4:443: i/o timeout',

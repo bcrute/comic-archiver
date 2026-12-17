@@ -1535,6 +1535,46 @@ class DashboardTests(PagesCase):
             folder = Path(destination); folder.mkdir(parents=True, exist_ok=True)
             self.assertTrue(self.card.widget.grab().save(str(folder / 'local-verification.png')))
 
+    def test_saved_file_check_shows_elapsed_time(self):
+        self.window.resize(800, 1000)
+        self.open()
+        state = self.pages.state
+        state.account.update(status='running', phase='verify')
+        state.status.update(progress=dict(status='running', phase='verify', audit_stage='folders',
+                                          audit_elapsed_seconds=65))
+        self.pages.render()
+        settle()
+        self.assertEqual(self.fields()['Status'], 'Checking saved files · 1m 5s')
+        if folder := os.environ.get('COMIC_LAYOUT_ARTIFACTS'):
+            from pathlib import Path
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            self.assertTrue(self.card.widget.grab().save(str(Path(folder) / 'saved-files.png')))
+
+    def test_large_purchase_history_shows_progress_on_the_card_and_help_in_details(self):
+        self.window.resize(800, 1000)
+        self.open()
+        self.pages.set_episode_list_only('tapas', True)
+        state, card = self.pages.state, self.card
+        state.account.update(status='running', phase='series', list_only=True, history_retry_active=True,
+                             purchase_history={'status': 'pending', 'pages': 155, 'discovered': 348})
+        state.status.update(episodes_by_status={'archived': 48_000},
+                            estimate={'work': {'list_checks': 2_500, 'file_checks': 1, 'saves': 110,
+                                               'check_pace': 9, 'save_pace': 5}})
+        self.pages.render()
+        settle()
+        self.assertEqual(self.fields()['Status'], 'Purchase history · 155 pages read')
+        self.assertEqual(self.fields()['Download speed'], '—')
+        self.assertFalse(card.work_panel.isVisible())
+        if folder := os.environ.get('COMIC_LAYOUT_ARTIFACTS'):
+            from pathlib import Path
+            self.assertTrue(card.widget.grab().save(str(Path(folder) / 'history-progress.png')))
+        card.details.click()
+        settle()
+        self.assertTrue(card.detail_dialog.isVisible())
+        self.assertIn('pause, choose Episode files, then continue', card.detail_text.text())
+        self.assertFalse(card.retry_history.isVisible())
+        card.detail_dialog.close()
+
     def test_narrow_card_opens_purchase_history_details_from_the_keyboard(self):
         from PySide6 import QtTest
         self.window.resize(800, 1000)

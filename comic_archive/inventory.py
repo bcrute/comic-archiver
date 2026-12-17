@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -69,9 +70,7 @@ def file_signature(path):
     return json.dumps([a.st_size, a.st_mtime_ns, b.st_size, b.st_mtime_ns])
 
 
-# Whose a saved episode is, as its record says, kept while the record's files stay exactly as they were read. The
-# downloader checks the whole library before every step, and reading every record again each time, more than once,
-# was the largest fixed cost of a step in a large library. A record that could not be read is never kept.
+# Reuse each archive identity while both the public and private records are unchanged.
 IDENTITY_KEYS = ('source', 'source_episode_id', 'source_series_id', 'series_id', 'format')
 IDENTITIES_KEPT = 200_000
 _identities = {}
@@ -516,11 +515,32 @@ class Inventory:
         return (metadata.get('source') in sites.KEYS and metadata.get('source_episode_id')==row['id']
                 and str(metadata.get('source_series_id',metadata.get('series_id')))==row['series_id'])
 
-    def reconcile(self, full=False):
+    def reconcile(self, full=False, *, progress=None):
+        """Check pinned records and discover renamed or interrupted publications under the writer lock."""
+        started = time.monotonic_ns()
+        last = last_log = 0
+        log = logging.getLogger('comic_archive.download')
+
+        def report(stage, count, total=0):
+            nonlocal last, last_log
+            now = time.monotonic_ns()
+            if not last_log or now - last_log >= 60_000_000_000:
+                log.info('saved files: stage=%s processed=%d elapsed_ms=%d',
+                         stage, count, (now - started) // 1_000_000)
+                last_log = now
+            if progress and (count == 0 or now - last >= 1_000_000_000):
+                progress(dict(phase='verify', status='running', audit_stage=stage,
+                              archives_checked=count, archives_total=total,
+                              audit_elapsed_seconds=(now - started) // 1_000_000_000))
+                last = now
+
         checked = 0
         # Check pinned archives first: malformed sidecars must not leave a row
         # marked archived merely because both files still exist.
-        for row in self.db.execute("SELECT * FROM episodes WHERE status='archived'").fetchall():
+        pinned = self.db.execute("SELECT * FROM episodes WHERE status='archived'").fetchall()
+        for index, row in enumerate(pinned):
+            if index % 128 == 0:
+                report('records', index, len(pinned))
             path = self.portable_archive_path(row['archive_path'])
             if path is None:
                 self.mark(row['id'],'queued','archive_path_invalid')
@@ -544,9 +564,17 @@ class Inventory:
                     self.mark(row["id"], "queued", "archive_corrupt")
                 else:
                     self.mark(row["id"], "archived", path=path)
+        count = len(pinned)
+        del pinned
+        found = 0
+        if count:
+            report('folders', 0)
         public_series=(folder for folder in self.root.iterdir()
                        if not folder.name.startswith('.') and not folder.is_symlink() and folder.is_dir())
         for path in (archive for folder in public_series for archive in episode_archives(folder)):
+            found += 1
+            if found % 128 == 0:
+                report('folders', found)
             if self.portable_archive_path(path.relative_to(self.root).as_posix()) is None:
                 continue
             try:
@@ -567,7 +595,9 @@ class Inventory:
                     self.mark(key, "archived", path=path)
             except (ArchiveError, OSError, ValueError, TypeError, KeyError):
                 continue
-        for row in self.db.execute("SELECT * FROM episodes WHERE status='archived'").fetchall():
+        for index, row in enumerate(self.db.execute("SELECT * FROM episodes WHERE status='archived'").fetchall()):
+            if index % 128 == 0:
+                report('locations', index)
             path = self.portable_archive_path(row['archive_path'])
             if path is None or not path.is_file() or not sidecar_path(path).is_file():
                 if path is not None and self.cloud_archive_matches(path, row):
@@ -576,9 +606,13 @@ class Inventory:
         # Publication can be uploaded/evicted before a crash allows the job
         # to mark its row archived. Match only retained private provenance and
         # a verified, journaled cloud deletion to the exact source identity.
+        records = 0
         for folder in self.root.iterdir():
             if not folder.is_dir() or folder.name.startswith('.') or folder.is_symlink():continue
             for sidecar in folder.glob('*.json'):
+                if records % 128 == 0:
+                    report('receipts', records)
+                records += 1
                 if sidecar.name == 'series.json':continue
                 try:
                     metadata = self.archive_identity(sidecar)
@@ -591,6 +625,10 @@ class Inventory:
                         self.mark(key, 'archived', path=archive)
                 except (ArchiveError,OSError,ValueError,TypeError,KeyError):
                     continue
+        elapsed = (time.monotonic_ns() - started) // 1_000_000
+        log.info(
+            'saved files: indexed=%d found=%d records=%d content_checks=%d elapsed_ms=%d',
+            count, found, records, checked, elapsed)
         return checked
 
     def cloud_archive_matches(self, path, row):
@@ -604,12 +642,7 @@ class Inventory:
         self.db.execute("INSERT INTO settings VALUES ('last_completed_scan',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (timestamp(),))
         self.db.commit()
 
-    def scan_candidates(self,limit=None, *, all_series=False):
-        if limit is not None and (type(limit) is not int or limit < 1):
-            raise ArchiveError('Series scan limit must be a positive integer.')
-        retry = None if all_series else self._completion_retry_candidates()
-        if retry is not None:
-            return retry if limit is None else retry[:limit]
+    def begin_scan_cycle(self):
         cycle = self.db.execute("SELECT value FROM settings WHERE key='scan_cycle_started'").fetchone()
         rules = self.db.execute("SELECT value FROM settings WHERE key='scan_cycle_rules'").fetchone()
         if cycle is None or rules is None or rules[0] != SCAN_RULES:
@@ -622,28 +655,34 @@ class Inventory:
         else:
             started = cycle[0]
             observation_time(started)
+        return started
+
+    def scan_candidates(self,limit=None, *, all_series=False):
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ArchiveError('Series scan limit must be a positive integer.')
+        retry = None if all_series else self._completion_retry_candidates()
+        if retry is not None:
+            return retry if limit is None else retry[:limit]
+        started = self.begin_scan_cycle()
         since = self.db.execute("SELECT value FROM settings WHERE key='scan_rules_since'").fetchone()
-        held={gap['source_series_id'] for gap in self.scan_gaps(all_series=all_series) if gap['observed_at']>=started}
+        from . import comic_selection, series_scope
+        selection = '1' if all_series else comic_selection.clause(self.db, 's')
+        scope = series_scope.sql(self.db, 's.id')
         # Discover episodes in never-checked series before revisiting old
         # catalogue refusals. Keep recovery priority among previously scanned
         # series and retain the current round's completed/held checkpoints.
-        rows = [dict(row) for row in self.db.execute('''SELECT s.id,s.title FROM series s
+        query = f'''SELECT s.id,s.title FROM series s
             LEFT JOIN series_scans scans ON scans.series_id=s.id
-            WHERE scans.observed_at IS NULL OR scans.observed_at < ?
+            WHERE (scans.observed_at IS NULL OR scans.observed_at < ?)
+            AND ({selection}) AND ({scope})
+            AND NOT EXISTS(SELECT 1 FROM series_scan_gaps g WHERE g.series_id=s.id AND g.observed_at>=?)
             ORDER BY CASE WHEN EXISTS(SELECT 1 FROM series_scan_gaps g WHERE g.series_id=s.id AND g.code=?) THEN 3
                 WHEN scans.observed_at IS NULL THEN 0
                 WHEN scans.observed_at < ? AND EXISTS(SELECT 1 FROM episodes e
                 WHERE e.series_id=s.id AND e.status='unavailable') THEN 1 ELSE 2 END,
-                COALESCE(scans.observed_at,''),s.id''',(started,SET_ASIDE,since[0] if since else ''))
-            if row['id'] not in held]
-        from .series_scope import left_out
-        out = left_out(self.db)
-        rows = [row for row in rows if row['id'] not in out]
-        if not all_series:
-            from .comic_selection import includes, read
-            chosen = read(self.db)
-            rows = [row for row in rows if includes(chosen, row['id'])]
-        return rows if limit is None else rows[:limit]
+                COALESCE(scans.observed_at,''),s.id LIMIT ?'''
+        return [dict(row) for row in self.db.execute(query, (started, started, SET_ASIDE,
+                since[0] if since else '', -1 if limit is None else limit))]
 
     def _completion_retry_candidates(self):
         row = self.db.execute("SELECT value FROM settings WHERE key='completion_retry'").fetchone()
@@ -813,7 +852,7 @@ class Inventory:
         cycle = self.db.execute("SELECT value FROM settings WHERE key='scan_cycle_started'").fetchone()
         if cycle is None:
             return False
-        remaining=len(self.scan_candidates(all_series=all_series))
+        remaining=self.scan_candidates(1, all_series=all_series)
         if remaining:
             return False
         if self.scan_gaps(all_series=all_series):

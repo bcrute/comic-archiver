@@ -278,7 +278,9 @@ class DownloadIntegrationTests(unittest.TestCase):
         download_control.retry_purchase_history(self.session, self.library)
         download_control.retry_purchase_history(self.session, self.library)
         download_control.request_stop(self.session, self.library)
-        download_control.start(self.session, self.library)
+        # Continue in the chosen mode. The default requests episode files, which
+        # deliberately leaves a paused list-only retry for the normal queue.
+        download_control.start(self.session, self.library, list_only=list_only)
         self.executed.clear()
         before_reopen = None
         if not list_only and not unavailable:
@@ -779,14 +781,15 @@ class DownloadIntegrationTests(unittest.TestCase):
         self.start()
         self.drive(stop=lambda state: state.get('phase') == 'verify')
         path = library_archives(self.library)[0]
-        original = path.read_bytes()
         path.write_bytes(b'corrupt archive')
+        self.assertTrue(verify(self.library, decode_images=True), 'Explicit verification must detect the damaged file')
         completed = self.drive()
         self.assertEqual(completed['status'], 'finished')
         self.assertNotIn('verified_inventory_episode_count', completed['audit'])
-        self.assertTrue(verify(self.library, decode_images=True), 'Explicit verification must detect the damaged file')
+        self.assertEqual(self.executed[-3:], ['audit_account', 'archive_discovered', 'audit_account'])
+        self.assertTrue(path.is_file())
+        self.assertEqual(verify(self.library, decode_images=True), [])
         calls = list(self.adapter.transport.calls)
-        path.write_bytes(original)
         self.start()
         self.assertEqual(self.drive()['status'], 'finished')
         self.assertEqual(self.images(), self.images(calls))

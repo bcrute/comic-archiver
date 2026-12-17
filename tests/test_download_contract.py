@@ -247,19 +247,20 @@ class DownloadContractTests(unittest.TestCase):
         self.assertEqual(self.go()['status'], 'running')
         self.assert_saved_whole_account(self.drive())
 
-    def test_a_damaged_saved_file_holds_at_the_audit_and_go_after_repair_finishes(self):
+    def test_a_damaged_saved_file_is_repaired_before_finishing(self):
         self.go()
         self.drive(until=lambda state: state.get('phase') == 'verify')
         path = library_archives(self.library)[0]
-        original = path.read_bytes()
         path.write_bytes(b'corrupt archive')
-        state = self.drive()
-        self.assertEqual(state['status'], 'finished')
         self.assertTrue(verify(self.library, decode_images=True), 'An explicit integrity check must still detect corruption')
+        state = self.drive()
+        self.assert_saved_whole_account(state)
+        self.assertEqual(self.executed[-3:], ['audit_account', 'archive_discovered', 'audit_account'])
         self.assertNotIn('verified_inventory_episode_count', state['audit'])
-        path.write_bytes(original)
+        saved = self.images()
         self.go()
         self.assert_saved_whole_account(self.drive())
+        self.assertEqual(self.images(), saved)
 
     def test_an_episode_the_app_cannot_save_yet_does_not_hold_the_download(self):
         # A Tapas user's download stopped for 50 of these, and Go only met them again: they never stop it now.

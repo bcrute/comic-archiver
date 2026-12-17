@@ -1212,6 +1212,34 @@ class JobTests(unittest.TestCase):
                          (12, 'checked'))
 
     @patch('builtins.print')
+    def test_dedicated_history_retry_resumes_a_large_checkpoint_and_batches_pages(self, output):
+        from comic_archive.purchase_history import save
+        sync(self.adapter, self.root, self.report)
+        round_id = 'large-history'
+        cursor = {'contract': 'tapas-transactions-index-v1', 'index': 155}
+        with Inventory(self.root) as inventory:
+            binding = inventory.db.execute("SELECT value FROM settings WHERE key='account_binding'").fetchone()[0]
+            save(inventory, {'version': 1, 'binding': binding, 'round': round_id, 'status': 'partial',
+                             'code': 'history_rows_unverified', 'pages': 155, 'discovered': 348,
+                             'unresolved': 0, 'cursor': cursor})
+
+        def page(position):
+            index = position['index']
+            return {'authenticated': True, 'scope_verified': True, 'record_ids': [f'record-{index}'],
+                    'page_identity': f'index:{index}', 'links': [], 'boundary_verified': index == 167,
+                    'next_cursor': None if index == 167 else cursor | {'index': index + 1}}
+
+        self.adapter.purchase_history_page = Mock(side_effect=page)
+        options = {'history_round': round_id, 'history_retry': 'a' * 24, 'scan_only': True,
+                   'refresh_lists': False, 'all_series': True}
+        first = sync(self.adapter, self.root, **options)['refresh']['purchase_history']
+        self.assertEqual((first['status'], first['pages'], first['pages_read']), ('pending', 165, 10))
+        second = sync(self.adapter, self.root, **options)['refresh']['purchase_history']
+        self.assertEqual((second['status'], second['pages'], second['pages_read']), ('checked', 168, 3))
+        asked = [call.args[0]['index'] for call in self.adapter.purchase_history_page.call_args_list]
+        self.assertEqual(asked, list(range(155, 168)))
+
+    @patch('builtins.print')
     def test_a_history_page_answered_with_an_error_waits_while_lists_and_series_are_read_and_is_asked_for_again(self, output):
         def refused(status):
             error = ArchiveError('The site answered with an error.')

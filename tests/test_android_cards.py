@@ -89,6 +89,26 @@ class AndroidCardTests(unittest.TestCase):
         self.worker = {'running': True, 'state': 'stopping'}
         self.assertEqual(self.card()['title'], 'Finishing the current step')
 
+    def test_file_check_progress_reaches_the_android_card(self):
+        self.sign_in()
+        self.worker = {'running': True, 'state': 'busy'}
+        self.registry.account.update(configured=True, status='running', phase='verify')
+        self.registry.progress.update(phase='verify', status='running', audit_stage='records', audit_elapsed_seconds=65)
+        self.assertEqual(said(self.card())[2], ('Checking saved files · 1m 5s', False))
+
+    def test_purchase_history_progress_reaches_the_android_card(self):
+        self.sign_in()
+        self.worker = {'running': True, 'state': 'busy'}
+        self.registry.account.update(configured=True, status='running', phase='series', list_only=True,
+                                     purchase_history={'status': 'pending', 'pages': 155})
+        self.registry.progress['phase'] = 'purchase_history'
+        self.assertEqual(said(self.card())[2], ('Purchase history · 155 pages read', False))
+        self.registry.account.update(history_retry_active=True)
+        card = self.card()
+        self.assertEqual(card['work'], {})
+        self.assertIn('choose Episode files', card['details'])
+        self.assertFalse(card['can_retry_history'])
+
     def test_a_card_carries_the_desktop_cards_pill_button_sign_out_speed_and_episode_types(self):
         keys = ('pill', 'action', 'action_text', 'action_enabled', 'signout', 'signout_enabled', 'speed', 'speed_enabled',
                 'selection')

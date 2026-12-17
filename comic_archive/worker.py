@@ -12,7 +12,7 @@ import os
 import secrets
 from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
-WORKER_VERSION = 88
+WORKER_VERSION = 89
 ADMISSION_WAIT_SECONDS = 10
 from pathlib import Path
 from . import sites
@@ -91,10 +91,23 @@ def _execute(adapter, request, *, fast_session=None, upload_first=True, audit_pr
     if operation == 'audit_account':
         if args:
             raise ArchiveError('Account audits accept no paths or source options.')
-        # Keep the queue operation compatible with existing controller records;
-        # automatic completion no longer runs the explicit full-file audit.
-        from .audit import check_completion
-        return check_completion(library)
+        from .audit import finish_download
+        from .cancellation import RunCancelled
+        from .task_cancellation import started_stop_requested
+
+        def report(fields):
+            if started_stop_requested(library):
+                raise RunCancelled('Stopped while checking saved files.')
+            if audit_progress:
+                audit_progress(fields)
+        adapter._checked_library = None
+        try:
+            result = finish_download(library, progress=report)
+        except RunCancelled:
+            return {'status': 'cancelled'}
+        if result['repairable_files']:
+            adapter._checked_library = Path(library).absolute()
+        return result
     if operation in {"archive_discovered", "sync"}:
         all_series = args.get('all_series', False)
         if type(all_series) is not bool or all_series and (operation != 'sync' or args.get('scan_only') is not True):
@@ -151,6 +164,8 @@ def _execute(adapter, request, *, fast_session=None, upload_first=True, audit_pr
         from .jobs import archive_discovered, sync
         options = {key: value for key, value in args.items() if key != "categories"}
         options.pop('speed', None)
+        if operation == 'archive_discovered':
+            options['_session'] = adapter
         interval=options.pop('request_interval',getattr(adapter,'interval',1.0))
         from .downloads import validate_request_interval
         validate_request_interval(interval)

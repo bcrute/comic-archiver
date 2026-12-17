@@ -90,11 +90,20 @@ class DownloadBudget:
         self.adapter = adapter
         self.max_pages, self.max_bytes, self.max_seconds = max_pages, max_bytes, max_seconds
         self.started = time.monotonic()
+        self.phase_ms = {}
+        self.phase = 'setup'
+        self.phase_started = time.monotonic_ns()
         self.pages = self.bytes = self.covers = self.chapters = 0
         self.cancellation=None
         self.reserved_pages = self.reserved_bytes = 0
         from .downloads import adapter_profile
         self.download_profile = adapter_profile(adapter)
+
+    def enter_phase(self, name):
+        now = time.monotonic_ns()
+        elapsed = (now - self.phase_started) // 1_000_000
+        self.phase_ms[self.phase] = self.phase_ms.get(self.phase, 0) + elapsed
+        self.phase, self.phase_started = name, now
 
     def check(self):
         if self.cancellation is not None:
@@ -212,7 +221,7 @@ class DownloadBudget:
 def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                        max_pages=None, max_bytes=None, max_seconds=None, free_only=False,
                        min_free_bytes=256 * 1024 * 1024, _refresh=None,
-                       download_workers=1, _pipeline=False, _scan_only=False,
+                       download_workers=1, _pipeline=False, _scan_only=False, _session=None,
                        retry_episode_id=None, failed_wait=False, history_retry=None):
     from .downloads import adapter_profile, validate_download_workers
     from .network import NetworkPolicyHold, bind_adapter
@@ -292,6 +301,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
             budget.check()
 
         def checkpoint(status):
+            budget.enter_phase('checkpoint')
             remaining = pending()
             _, asset_wait = inventory.archive_selection(remaining)
             summary.pop('asset_retry_after_seconds', None)
@@ -307,6 +317,8 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                            inventory=inventory.status())
             # Omit the current run's unfinished embedded summary to avoid recursion.
             summary["inventory"].pop("last_run", None)
+            budget.enter_phase('done')
+            summary['phase_ms'] = dict(budget.phase_ms)
             inventory.finish_run(run_id, status, summary)
             atomic_json(output / ".archive-state/last-run.json", summary)
             (output / ".archive-state/last-run.json").chmod(0o600)
@@ -318,6 +330,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
         boundary = getattr(adapter, 'batch_boundary', None) if _pipeline else None
         try:
             with boundary() if callable(boundary) else nullcontext():
+                budget.enter_phase('authentication')
                 job_progress(output,run_id,phase='authentication')
                 from .task_cancellation import started_stop_requested
                 if started_stop_requested(output):
@@ -346,11 +359,22 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                     finally:summary['scan_elapsed_seconds']=round(max(0,time.monotonic()-scan_started),3)
                     if refresh_result is not None:
                         summary['refresh'] = refresh_result
-                inventory.reconcile()
                 if _scan_only:
                     summary['scan_only'] = True
                     checkpoint('limited' if refresh_result.get('state') == 'limited' else 'finished')
                     return summary
+                # A worker owns one browser session, including its short-lived fast readers.
+                # A new worker or an interrupted publication must recover from disk again.
+                checked = _session is not None and getattr(_session, '_checked_library', None) == output
+                if not checked:
+                    budget.enter_phase('saved_files')
+                    def progress(fields):
+                        budget.check()
+                        job_progress(output, run_id, **fields)
+                    inventory.reconcile(progress=progress)
+                    if _session is not None:
+                        _session._checked_library = output
+                budget.enter_phase('queue')
                 candidates = pending()
                 if failed_wait:
                     # Lists or series are still to be read: an episode that failed is tried again after them, at
@@ -376,6 +400,7 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                     for row in inventory.watched_series():
                         if row['id'] in selected_series:
                             adapter.seed_series(row['id'], row['title'])
+                budget.enter_phase('saving')
                 with_store = Store(output, min_free_bytes=min_free_bytes,
                                    cache_journal='wal' if profile == 'fast' else None)
                 try:
@@ -463,10 +488,12 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
                             workers_used = max(workers_used, workers)
                             summary['download_workers'] = workers_used
                             with_store.archive(manifest, budget, progress=progress, download_workers=workers)
+                            budget.enter_phase('verification')
                             path = with_store.episode_path(manifest.series, manifest.episodes[0])
                             if verify_episode(path) and not inventory.cloud_archive_matches(path, {'id':key, 'series_id':current['series_id']}):
                                 raise ArchiveError("Newly published archive failed verification; repair is required.")
                             inventory.mark(key, "archived", path=path)
+                            budget.enter_phase('saving')
                             summary["archived_episode_ids"].append(key)
                             from .extras import save_episode as save_extras
                             try:
@@ -670,6 +697,9 @@ def archive_discovered(adapter, output=Path("Library"), report=None, limit=None,
             retain_failure_receipt(error, summary)
             raise
         finally:
+            # A failed publication might have reached disk without a durable row.
+            if _session is not None and summary['status'] in ('running', 'interrupted', 'paused'):
+                _session._checked_library = None
             adapter.cancel_check=previous_cancel_check
             adapter.asset_metrics=previous_asset_metrics
             if isinstance(assets,Transport):assets.metrics=previous_transport_metrics
@@ -721,11 +751,12 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
         if isinstance(provider, sites.Site):
             series_scope.remember_site(inventory.db, provider)
         if history_round is not None:
+            budget.enter_phase('history')
             from .purchase_history import reconcile
             job_progress(inventory.root, run_id, phase='purchase_history')
             try:
                 # With the history the only thing read, a step takes its pages together: most name nothing new.
-                pages = 10 if series_scope.purchases_only(inventory.db) else 1
+                pages = 10 if history_retry or series_scope.purchases_only(inventory.db) else 1
                 purchase_check.update(reconcile(adapter, inventory, history_round, budget.check, pages=pages, links=10, **({'retry': history_retry} if history_retry else {})))
             except ArchiveError as error:
                 # A purchase-history page the site answered with an error must not keep the lists and the series
@@ -737,6 +768,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                 logging.getLogger('comic_archive.download').info('purchase history: read=skipped http=%s', status)
                 history_skipped.append(error)
         if include_history:
+            budget.enter_phase('history')
             budget.check()
             job_progress(inventory.root,run_id,phase='history')
             def history_checkpoint(value):
@@ -774,6 +806,8 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                 inventory.observe(identity['source_series_id'],identity['title'],[],'transaction_history')
                 inventory.remember_series_link(url,identity['source_series_id'])
         priority_candidates = None
+        if refresh_lists:
+            budget.enter_phase('lists')
         for category in (categories if refresh_lists else []):
             budget.check()
             job_progress(inventory.root,run_id,phase='account_list',category=category)
@@ -863,6 +897,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                                   'boundary_observed': library.get('boundary_observed') is True,
                                   'complete': complete,
                                   'observed_series_count': len(observed)})
+        budget.enter_phase('series')
         if history_retry:
             from .purchase_history import retry_series
             priority_candidates = retry_series(inventory, list_only=all_series)
@@ -979,8 +1014,10 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
     def refresh(inventory, budget, run_id):
         # Establish the persistent cycle before list pagination can exhaust
         # its window; newly observed series then contribute to remaining work.
-        if not history_retry:
-            inventory.scan_candidates(all_series=all_series)
+        budget.enter_phase('index')
+        if not history_retry and (all_series or not inventory.db.execute(
+                "SELECT 1 FROM settings WHERE key='completion_retry'").fetchone()):
+            inventory.begin_scan_cycle()
         history_pages_before = 0
         if history_round is not None:
             from .purchase_history import state as history_state
@@ -992,6 +1029,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
         scan_deadline = budget.started + scan_seconds if scan_seconds is not None else None
 
         class MetadataBudget:
+            enter_phase = budget.enter_phase
             def check(self):
                 budget.check()
                 if scan_deadline is not None and time.monotonic() >= scan_deadline:
@@ -1017,6 +1055,7 @@ def sync(adapter, output=Path("Library"), report=None, categories=None, include_
                 kept = history_summary(inventory)
                 kept['pages_read'] = max(0, kept.get('pages', 0) - history_pages_before)
                 purchase_check.update(kept)
+        budget.enter_phase('index')
         scan_status=inventory.status(all_series=all_series)
         result.update(scan_counts)
         if purchase_check:

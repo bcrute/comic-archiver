@@ -219,6 +219,14 @@ class AndroidStatusTests(unittest.TestCase):
         self.assertEqual(self.snapshot(busy=False)['counts']['not_downloaded'], {
             'locked': 1, 'scheduled': 1, 'temporary_access': 0, 'novel': 0, 'unsupported': 1, 'failed': 1})
 
+    def test_history_and_file_check_reach_notification_without_private_values(self):
+        self.seed()
+        for phase in ('purchase_history', 'verify'):
+            self.write_progress(phase=phase)
+            progress = self.snapshot()['progress']
+            self.assertEqual(progress['phase'], phase)
+            self.assertNotIn('PRIVATE', str(progress))
+
     def test_new_progress_reaches_the_next_snapshot(self):
         self.seed()
         self.assertEqual(self.snapshot()['progress']['downloaded_pages'], 10)
