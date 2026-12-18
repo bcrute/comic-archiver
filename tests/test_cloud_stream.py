@@ -8,7 +8,6 @@ from pathlib import Path
 import select
 import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -18,7 +17,7 @@ from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from support import helper_program, posix_signals
-from comic_archive import cloud
+from comic_archive import cloud, osdep
 from comic_archive.cloud import Transfer as RealTransfer
 from comic_archive.archive import episode_archives, digest
 from comic_archive.cloud_errors import CloudTransferError, safe_code
@@ -339,13 +338,16 @@ class CloudStreamTests(unittest.TestCase):
         finally:pipe.close()
 
     def fixture(self, name, body):
-        # Own the interpreter directly: terminating a Windows batch launcher
-        # would leave its Python child running with the fixture file open.
+        # A Windows batch or virtual environment launcher can keep a second
+        # handle to stdin open even after the fixture closes its own.
         script = self.base / (name + '.py')
         script.write_text(body)
         real = subprocess.Popen
         def spawn(command, *args, **kwargs):
-            if command[0] == str(script): command = [sys.executable, *command]
+            if command[0] == str(script):
+                python, options = osdep.python_child()
+                command = [python, *command]
+                kwargs.update(options)
             return real(command, *args, **kwargs)
         wrapper = patch('comic_archive.cloud_stream.subprocess.Popen', side_effect=spawn)
         wrapper.start(); self.addCleanup(wrapper.stop)
