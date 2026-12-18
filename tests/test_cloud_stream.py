@@ -121,10 +121,13 @@ class CloudStreamTests(unittest.TestCase):
     def test_broken_pipe_without_a_failure_report_never_retries_the_write(self):
         for outcome in (subprocess.TimeoutExpired('PRIVATE', 2), 0):
             pipe = self.pending_upload()
+            # An earlier attempt's error must not be read as the reason for a short write.
+            pipe.logs[1] = io.BytesIO(b'PRIVATE (401 expired_auth_token)\n')
             pipe.process.wait.side_effect = [outcome]
             with self.assertRaises(CloudTransferError) as caught:
                 self.failed_write(pipe, BrokenPipeError(errno.EPIPE, 'PRIVATE'))
             pipe.process.wait.assert_called_once_with(timeout=2)
+            self.assertEqual(pipe.logs[1].tell(), 0)
             self.assertEqual(safe_code(caught.exception), 'cloud_unknown')
             self.assertNotIn('PRIVATE', str(caught.exception))
 
