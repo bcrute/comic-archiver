@@ -48,6 +48,9 @@ class CloudErrorTests(unittest.TestCase):
         # B2 sign-ins expire and rclone signs in again: a later temporary failure is waited out, not a repair.
         self.assertEqual(safe_code(transfer_failure(io.BytesIO(expired + b'Failed to copy: i/o timeout\n'), 5)),
                          'cloud_connection')
+        # The same when B2 times out and rclone exits 1 after retrying.
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(expired + b'Failed to copy: PRIVATE (408 request_timeout)\n'), 1)),
+                         'cloud_connection')
         # A reason on the last line decides, whatever came before and whatever the exit code.
         for exit_code in (1, 5, 7):
             with self.subTest(exit_code=exit_code):
@@ -57,6 +60,36 @@ class CloudErrorTests(unittest.TestCase):
         quota = b'ERROR : PRIVATE_PATH: storageQuotaExceeded\nFailed to copy: PRIVATE\n'
         self.assertEqual(safe_code(transfer_failure(io.BytesIO(quota), 7)), 'cloud_space')
         self.assertEqual(safe_code(transfer_failure(io.BytesIO(quota), 5)), 'cloud_connection')
+
+    def test_temporary_b2_failures_wait_and_retry_instead_of_holding_the_download(self):
+        # rclone 1.75.2 rcat against a local B2 fixture with the app's retry and logging flags.
+        for reason in (
+                '(408 request_timeout)', '(500 internal_error)', '(504 gateway_timeout)',
+                '(503 service_unavailable): trying again in 1s', '(503 service_unavailable)'):
+            with self.subTest(reason=reason):
+                line = 'ERROR : PRIVATE_PATH: Post request rcat error: PRIVATE ' + reason + '\n'
+                error = transfer_failure(io.BytesIO(line.encode()), 1)
+                self.assertEqual(safe_code(error), 'cloud_connection')
+                self.assertNotIn('PRIVATE', str(error))
+        retried = b'ERROR : PRIVATE: Fixture failure (408 request_timeout)\n'
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(b'storage_cap_exceeded ' + retried), 1)),
+                         'cloud_cap')
+        unknown = retried + b'Failed to copy: PRIVATE (400 bad_request)\n'
+        self.assertEqual(safe_code(transfer_failure(io.BytesIO(unknown), 1)), 'cloud_unknown')
+        # Exit 1 with ambiguous text, a broken proxy or a configuration fault stays held.
+        for reason in (b'PRIVATE (503 service_unavailable): failed to load configuration',
+                       b'Failed to copy: PRIVATE (400 request_timeout)',
+                       b'Failed to copy: read tcp: i/o timeout',
+                       b'Failed to copy: proxyconnect tcp: connection reset by peer',
+                       b'Failed to copy: proxyconnect tcp: dial tcp 127.0.0.1:8080: connect: connection refused',
+                       b'Failed to copy: dial tcp: lookup api.backblazeb2.com: no such host',
+                       b'Failed to load config file "PRIVATE/connection.conf": unexpected EOF'):
+            self.assertEqual(safe_code(transfer_failure(io.BytesIO(reason), 1)), 'cloud_unknown')
+        # Other exit codes keep their meaning.
+        for exit_code, code in ((7, 'cloud_unknown'), (8, 'cloud_transfer_limit')):
+            with self.subTest(exit_code=exit_code):
+                stopped = io.BytesIO(retried)
+                self.assertEqual(safe_code(transfer_failure(stopped, exit_code)), code)
 
     def test_exit_codes_are_temporary_or_transfer_limits_without_claiming_cloud_quota(self):
         for exit_code, code in ((5,'cloud_connection'), (8,'cloud_transfer_limit'), (10,'cloud_transfer_limit'),

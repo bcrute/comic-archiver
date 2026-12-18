@@ -12754,8 +12754,8 @@
  {
   "id": "cloud-stream-write-failure-reason-lost",
   "source": "comic_archive/cloud_stream.py",
-  "old": "                self._stopped()\n                raise\n",
-  "new": "                raise\n",
+  "old": "                self._stopped()\n                if error.errno != errno.EPIPE",
+  "new": "                if error.errno != errno.EPIPE",
   "test_file": "test_cloud_stream.py",
   "test": "test_a_canceled_upload_reports_the_cancel_and_leaves_its_pipes_to_the_writer"
  },
@@ -12830,5 +12830,101 @@
   "new": "timings = []",
   "test_file": "test_support_log.py",
   "test": "test_phase_times_survive_log_rotation_and_only_export_known_counters"
+ },
+ {
+  "id": "cloud-network-failure-held",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "if exit_code == 1 and re.search(TEMPORARY_B2, last):",
+  "new": "if False:",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_temporary_b2_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-network-failure-whole-log",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "re.search(TEMPORARY_B2, last)",
+  "new": "any(re.search(TEMPORARY_B2, line) for line in text.splitlines())",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_temporary_b2_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-network-failure-any-exit",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "if exit_code == 1 and re.search(TEMPORARY_B2",
+  "new": "if re.search(TEMPORARY_B2",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_temporary_b2_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-network-failure-before-reasons",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "    reasons = (\n",
+  "new": "    reasons = (\n        ('cloud_connection', TEMPORARY_B2),\n",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_temporary_b2_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-network-mismatched-status",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "408 request_timeout",
+  "new": "408 request_timeout|400 request_timeout",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_temporary_b2_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-stream-broken-pipe-unknown",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "if error.errno != errno.EPIPE and not (WINDOWS and error.errno == errno.EINVAL):",
+  "new": "if True:",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_pipe_rclone_closed_mid_write_reports_why_rclone_stopped"
+ },
+ {
+  "id": "cloud-stream-einval-ignored",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "WINDOWS and error.errno == errno.EINVAL",
+  "new": "error.errno == errno.EINVAL",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_pipe_rclone_closed_mid_write_reports_why_rclone_stopped"
+ },
+ {
+  "id": "cloud-stream-any-oserror-taken",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "if error.errno != errno.EPIPE and not (WINDOWS and error.errno == errno.EINVAL):",
+  "new": "if False:",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_pipe_rclone_closed_mid_write_reports_why_rclone_stopped"
+ },
+ {
+  "id": "cloud-network-reset-anywhere",
+  "source": "comic_archive/cloud_errors.py",
+  "old": "re.search(TEMPORARY_B2, last)",
+  "new": "re.search(TEMPORARY_B2, last) or 'connection reset' in last",
+  "test_file": "test_cloud_errors.py",
+  "test": "test_temporary_b2_failures_wait_and_retry_instead_of_holding_the_download"
+ },
+ {
+  "id": "cloud-stream-early-success",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "if not code:\n                    # No failure report",
+  "new": "if code is None:\n                    # No failure report",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_broken_pipe_without_a_failure_report_never_retries_the_write"
+ },
+ {
+  "id": "cloud-stream-unbounded-pipe-wait",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "self.process.wait(timeout=2)",
+  "new": "self.process.wait()",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_broken_pipe_without_a_failure_report_never_retries_the_write"
+ },
+ {
+  "id": "cloud-stream-broken-pipe-hold-lost",
+  "source": "comic_archive/cloud_stream.py",
+  "old": "                    code = None\n                self._stopped()\n",
+  "new": "                    code = None\n",
+  "test_file": "test_cloud_stream.py",
+  "test": "test_a_hold_while_waiting_for_a_broken_pipe_overrides_the_exit"
  }
 ]

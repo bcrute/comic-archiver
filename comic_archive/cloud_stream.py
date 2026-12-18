@@ -1,4 +1,5 @@
 """Bounded B2 uploads while assembling one recoverable episode."""
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -124,10 +125,24 @@ class PipeUpload:
                 size = os.write(self.process.stdin.fileno(), remaining[:65536])
             except BlockingIOError:
                 size = 0
-            except OSError:
-                # A cancel or hold that stopped rclone just now is the reason; any other failure stays as it is.
+            except OSError as error:
+                # A cancel or hold that stopped rclone just now is the reason.
                 self._stopped()
-                raise
+                if error.errno != errno.EPIPE and not (WINDOWS and error.errno == errno.EINVAL):
+                    raise
+                # The reader closed between poll and write. Give it time to finish its
+                # diagnostics. The watcher and cancel() can still stop it during wait.
+                from .cloud_errors import CloudTransferError, transfer_failure
+                try:
+                    code = self.process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    code = None
+                self._stopped()
+                self.transfer.guard.check()
+                if not code:
+                    # No failure report, or a premature success with bytes still pending.
+                    raise CloudTransferError() from None
+                raise transfer_failure(self.logs[1], code) from None
             if not size:
                 # Windows cannot wait for room in a pipe, so the write is tried again shortly.
                 time.sleep(.02)

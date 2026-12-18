@@ -41,6 +41,12 @@ def safe_code(error):
     return code if isinstance(error, CloudTransferError) and isinstance(code, str) and code in MESSAGES else 'cloud_unknown'
 
 
+# rclone 1.75.2 prints B2 failures as "message (status code)" and can append
+# a retry delay. Match the final response only, never a path or loose timeout wording.
+TEMPORARY_B2 = (r'\((?:408 request_timeout|500 internal_error|503 service_unavailable|504 gateway_timeout)\)'
+                r'(?:: trying again in [0-9.hmsµ]+)?\Z')
+
+
 def transfer_failure(stderr, exit_code):
     """Inspect at most 64 KiB of private diagnostics; retain only a known code.
 
@@ -49,7 +55,7 @@ def transfer_failure(stderr, exit_code):
     Rclone exit 5 is temporary, and 8/10 are local transfer/duration limits.
     Rclone also logs errors from attempts it went on to retry, so the error it stopped on decides first: with
     --log-level ERROR and --stats 0 that is the last line. Earlier lines count only when it names no reason and
-    rclone did not call the failure temporary.
+    the failure is not a temporary one.
     """
     end = stderr.seek(0, 2)
     stderr.seek(max(0, end - 65536))
@@ -68,8 +74,10 @@ def transfer_failure(stderr, exit_code):
             return CloudTransferError(code)
     if exit_code == 5:
         return CloudTransferError('cloud_connection')
+    # After exhausting its B2 retries, rclone can return 1 even for a temporary service error.
+    if exit_code == 1 and re.search(TEMPORARY_B2, last):
+        return CloudTransferError('cloud_connection')
     for code, pattern in reasons:
         if re.search(pattern, text):
             return CloudTransferError(code)
-    return CloudTransferError('cloud_connection' if exit_code == 5 else
-                              'cloud_transfer_limit' if exit_code in (8, 10) else 'cloud_unknown')
+    return CloudTransferError('cloud_transfer_limit' if exit_code in (8, 10) else 'cloud_unknown')

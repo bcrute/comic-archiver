@@ -1,5 +1,7 @@
 from contextlib import closing
+import errno
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -82,6 +84,77 @@ class StreamingTransfer(FakeTransfer):
 
 
 class CloudStreamTests(unittest.TestCase):
+    def failed_write(self, pipe, failure, windows=False):
+        with patch('comic_archive.cloud_stream.WINDOWS', windows), \
+                patch('comic_archive.cloud_stream.select.select', return_value=([], [object()], [])), \
+                patch('comic_archive.cloud_stream.os.write', side_effect=[failure]) as write:
+            try:
+                pipe.write(b'episode bytes')
+            finally:
+                write.assert_called_once()
+
+    def pending_upload(self):
+        pipe = object.__new__(PipeUpload)
+        pipe.error, pipe.cancelled, pipe.transfer = None, False, Mock()
+        pipe.logs = [io.BytesIO(), io.BytesIO(b'PRIVATE (408 request_timeout)\n')]
+        pipe.process = Mock()
+        pipe.process.poll.return_value = None
+        pipe.process.wait.return_value = 1
+        return pipe
+
+    def test_a_pipe_rclone_closed_mid_write_reports_why_rclone_stopped(self):
+        for windows, number in ((False, errno.EPIPE), (True, errno.EPIPE), (True, errno.EINVAL)):
+            with self.subTest(windows=windows, number=number):
+                pipe = self.pending_upload()
+                with self.assertRaises(CloudTransferError) as caught:
+                    self.failed_write(pipe, OSError(number, 'PRIVATE'), windows)
+                self.assertEqual(safe_code(caught.exception), 'cloud_connection')
+                self.assertNotIn('PRIVATE', str(caught.exception))
+                pipe.process.wait.assert_called_once_with(timeout=2)
+        for number in (errno.EACCES, errno.EINVAL):
+            pipe = self.pending_upload()
+            with self.assertRaises(OSError) as caught:
+                self.failed_write(pipe, OSError(number, 'PRIVATE'))
+            self.assertEqual(caught.exception.errno, number)
+            pipe.process.wait.assert_not_called()
+
+    def test_broken_pipe_without_a_failure_report_never_retries_the_write(self):
+        for outcome in (subprocess.TimeoutExpired('PRIVATE', 2), 0):
+            pipe = self.pending_upload()
+            pipe.process.wait.side_effect = [outcome]
+            with self.assertRaises(CloudTransferError) as caught:
+                self.failed_write(pipe, BrokenPipeError(errno.EPIPE, 'PRIVATE'))
+            pipe.process.wait.assert_called_once_with(timeout=2)
+            self.assertEqual(safe_code(caught.exception), 'cloud_unknown')
+            self.assertNotIn('PRIVATE', str(caught.exception))
+
+    def test_a_hold_while_waiting_for_a_broken_pipe_overrides_the_exit(self):
+        pipe = self.pending_upload()
+        def stopped_by_policy(timeout):
+            pipe.error = NetworkPolicyHold('held')
+            return 1
+        pipe.process.wait.side_effect = stopped_by_policy
+        with self.assertRaises(NetworkPolicyHold):
+            self.failed_write(pipe, BrokenPipeError(errno.EPIPE, 'PRIVATE'))
+
+    def test_a_real_child_that_closes_input_but_stays_alive_is_reaped(self):
+        ready = self.base / 'input-closed'
+        transfer = self.fixture('rclone-closed', 'import os, time, pathlib\nos.close(0)\n'
+                                f'pathlib.Path({str(ready)!r}).touch()\ntime.sleep(60)\n')
+        pipe = PipeUpload(transfer, 'own/episode.cbz')
+        try:
+            deadline = time.monotonic() + 10
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertTrue(ready.exists())
+            with self.assertRaises(CloudTransferError) as caught:
+                pipe.write(b'episode bytes')
+            self.assertEqual(safe_code(caught.exception), 'cloud_unknown')
+        finally:
+            pipe.close()
+        self.assertIsNotNone(pipe.process.poll())
+        self.assertTrue(pipe.process.stdin.closed and all(log.closed for log in pipe.logs))
+
     def test_stream_smoke_failure_cleans_recorded_files_and_keeps_original(self):
         original = next(self.root.glob('*/*.cbz')); before = original.read_bytes()
         with patch.object(StreamingTransfer, 'upload_bytes', side_effect=CloudTransferError('cloud_connection')):
