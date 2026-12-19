@@ -9482,8 +9482,8 @@
  {
   "id": "isolate-signed-out-set-aside",
   "source": "comic_archive/jobs.py",
-  "old": "            if inspected.get(\"authenticated\") is not True:\n                # Not signed in",
-  "new": "            if False:\n                # Not signed in",
+  "old": "            if inspected.get(\"authenticated\") is not True:\n                if batched:",
+  "new": "            if False:\n                if batched:",
   "test_file": "test_scan_gaps.py",
   "test": "test_account_connection_refusal_and_limits_still_stop_the_run"
  },

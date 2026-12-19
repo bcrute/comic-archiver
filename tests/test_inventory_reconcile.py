@@ -60,9 +60,10 @@ class ReconciliationTests(unittest.TestCase):
                                                              source_series_id=key, title='Fixture', episodes=[])
         def page(cursor):
             index = cursor['index'] if cursor else 0
+            last = index == 20
             return dict(authenticated=True, scope_verified=True, page_identity=f'index:{index}',
-                        record_ids=[str(index)], links=[], boundary_verified=False,
-                        next_cursor={'contract': 'tapas-transactions-index-v1', 'index': index + 1})
+                        record_ids=[str(index)], links=[], boundary_verified=last,
+                        next_cursor=None if last else {'contract': 'tapas-transactions-index-v1', 'index': index + 1})
         self.adapter.purchase_history_page = Mock(side_effect=page)
         counts = dict(enumerations=0, signatures=0)
         def count(name, function):
@@ -73,11 +74,14 @@ class ReconciliationTests(unittest.TestCase):
         with patch.object(module, 'episode_archives', count('enumerations', module.episode_archives)), \
                 patch.object(module, 'file_signature', count('signatures', file_signature)):
             before = time.perf_counter()
-            for i in range(3):
+            # Two full history batches precede the last page and three batches of ten series.
+            for pages, checks in ((10, 0), (20, 0), (21, 10), (21, 10), (21, 10)):
                 result = sync(self.adapter, self.root, refresh_lists=False, history_round='scale',
                               scan_only=True, scan_limit=10, all_series=True)
-                self.assertEqual(result['refresh']['series_checks_completed'], 10)
-                self.assertEqual(result['refresh']['purchase_history']['pages'], i + 1)
+                self.assertEqual(result['refresh']['series_checks_completed'], checks)
+                history = result['refresh']['purchase_history']
+                self.assertEqual(history['pages'], pages)
+                self.assertEqual(history['status'], 'pending' if pages < 21 else 'checked')
                 self.assertNotIn('saved_files', result['phase_ms'])
             elapsed = time.perf_counter() - before
             self.assertEqual(counts, dict(enumerations=0, signatures=0))
@@ -89,7 +93,7 @@ class ReconciliationTests(unittest.TestCase):
             self.assertGreaterEqual(counts['signatures'], saved)
             self.assertGreater(counts['enumerations'], 0)
         if large:
-            print(f'Scale: {saved} archives, {saved*5} episodes, three discovery steps {elapsed:.3f}s, '
+            print(f'Scale: {saved} archives, {saved*5} episodes, five discovery steps {elapsed:.3f}s, '
                   f'zero archive operations, final check {check_seconds:.3f}s {counts}', flush=True)
 
     def test_worker_walks_once_for_file_batches_and_recovers_missing_files_at_completion(self):

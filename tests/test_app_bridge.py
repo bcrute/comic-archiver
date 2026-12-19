@@ -601,7 +601,7 @@ class BridgeLifecycleTests(unittest.TestCase):
         self.assertEqual(account_ui.download_types(workspace), chosen)
         self.assertFalse(changed["result"]["thorough_ownership"])
         # Nothing at all, a missing type or a word in place of yes or no is refused, and nothing is written.
-        for bad in (dict.fromkeys(chosen, False), {"bought": True}, chosen | {"free": "no"}, "all"):
+        for bad in (None, dict.fromkeys(chosen, False), {"bought": True}, chosen | {"free": "no"}, "all"):
             with self.subTest(bad=bad):
                 self.assertFalse(self.call("configure_settings", {"root": str(self.root), "download_types": bad,
                                                                   "speed": "slow"})["ok"])
