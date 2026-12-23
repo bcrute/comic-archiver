@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.bcrute.comicarchiver.words.say
 import java.text.Normalizer
@@ -151,7 +152,9 @@ internal fun SeriesSearch(criteria: Criteria, count: String, saved: Boolean, ena
                     }
                 }))
             Box {
-                TextButton(enabled = enabled, onClick = { menu = true }) { Text(say("library.filters")) }
+                TextButton(enabled = enabled, onClick = { menu = true }, modifier = Modifier.semantics {
+                    stateDescription = say("library.sort", "sort" to libraryLabel(criteria.sort))
+                }) { Text(say("library.filters")) }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(letterLabel(criteria.initial)) }, onClick = { menu = false; letters = true })
                     val sorts = listOf("Title A–Z", "Title Z–A") + if (saved) listOf("Most saved") else emptyList()

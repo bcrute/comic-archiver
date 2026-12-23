@@ -6,6 +6,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -128,9 +131,15 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
             session.change(next, providers)
             onSearch(next.query, next.initial, next.descending)
         }
+        val typing = criteria.active && WindowInsets.ime.getBottom(LocalDensity.current) > 0
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp).testTag("episode-library-list"),
             state = scroll, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item(key = "heading") {
+                // Keep the first match above the keyboard. Back restores the full toolbar.
+                if (typing) {
+                    Text(say("library.bulk_filtered"), style = MaterialTheme.typography.bodySmall)
+                    return@item
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         // What this view is for, in its heading: it lists the whole account, not what is saved.
