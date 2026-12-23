@@ -135,6 +135,24 @@ novel does not include its extras.
 
 ### Your saved library
 
+In desktop **Library** or Android **Library → Library options → Choose downloads**,
+type part of a title in **Find series**. On desktop, Ctrl+F (Command+F on macOS)
+selects the search field and Escape clears the text. On Android, tap **Filters**
+to choose a starting letter or title order. The count includes recorded titles
+on pages you haven't opened, even when you have no saved episodes yet. A partial
+scan can only show what the app has found so far. Search works offline.
+
+For example, typing `moon` finds *Paper Moon* and *Moon River*. Choose **Starts
+with M** to keep *Moon River*. The × clears only the text. **Clear filters**
+returns to the unfiltered list and keeps the sort order and your episode choices.
+**Check all** and **Uncheck all** apply to the whole library, so clear text and
+letter filters before using them.
+
+On Android, **Library → Series** searches saved titles. Combine **Find saved
+series** with **Comics** or **Novels**, a starting letter and **Most saved**.
+Expand a result and tap **Open** to use an external app. Use **Files** and its
+**Search** button for individual saved files.
+
 The Library page expands from provider to series to recorded episodes, with a
 saved/pending indicator for each episode. Format shows CBZ/EPUB (or the recorded
 legacy format); Access shows free/unlocked/limited classifications and marks

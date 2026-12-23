@@ -137,6 +137,8 @@ def page(root, series_id=None, offset=0, limit=PAGE_SIZE, *, saved_only=False, q
         return {**totals, 'initialized': False, 'items': [], 'next_offset': None,
                 'comic_selection': {'default': True, 'exceptions': []}}
     with Inventory(root, read_only=True) as inventory:
+        # Keep page membership, counts, summaries and choices on one read snapshot.
+        inventory.db.execute('BEGIN')
         expirations = {}
         if inventory.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='episode_expirations'").fetchone():
             expirations = dict(inventory.db.execute('SELECT episode_id,expires_at FROM episode_expirations'))
@@ -168,6 +170,7 @@ def page(root, series_id=None, offset=0, limit=PAGE_SIZE, *, saved_only=False, q
         else:
             for item in items:
                 item['selected'] = includes_episode(chosen, selected_episodes, series_id, item['id'])
+        more = offset + limit < totals['matched'] if series_id is None else len(rows) > limit
         return {**totals, 'initialized': True, 'items': items,
-                'next_offset': offset + limit if totals.get('matched', offset + len(rows)) > offset + limit else None,
+                'next_offset': offset + limit if more else None,
                 'comic_selection': chosen}

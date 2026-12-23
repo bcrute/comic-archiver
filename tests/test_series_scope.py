@@ -216,6 +216,15 @@ class SeriesScopeTests(unittest.TestCase):
             comic_selection.change_episode(inventory.db, False, '25', '251')
             self.assertEqual(set(series_scope.left_out(inventory.db)), {'25'})
 
+    def test_search_counts_only_eligible_series_and_respects_a_cleared_list(self):
+        self.types(WITHOUT_FREE)
+        result = episode_index.page(self.root, query='Offered', initial='O')
+        self.assertEqual((result['matched'], result['eligible']), (3, 7))
+        self.assertEqual({row['id'] for row in result['items']}, {'22', '23', '24'})
+        saved = episode_index.page(self.root, query='Offered', initial='O', saved_only=True)
+        self.assertEqual((saved['matched'], saved['eligible']), (1, 1))
+        self.assertEqual([row['id'] for row in saved['items']], ['23'])
+
     def test_a_left_out_series_is_not_checked_counted_or_listed_and_comes_back_with_free(self):
         def seen():
             with Inventory(self.root) as inventory:

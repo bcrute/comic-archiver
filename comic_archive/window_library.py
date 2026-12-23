@@ -130,7 +130,7 @@ class EpisodeLibrary:
         self.initial.setAccessibleName(say('library.starts_with', letter='').strip())
         self.order = kit.combo([('asc', say('library.sort.title_a_z')), ('desc', say('library.sort.title_z_a'))],
                                wheel_changes=False)
-        self.order.setAccessibleName(say('library.sort', sort='').strip())
+        self.order.setAccessibleName(say('library.sort_by'))
         row = kit.row(self.query, self.initial, self.order, stretch=False)
         row.layout().setStretch(0, 1)
         box.addWidget(row)
@@ -284,6 +284,7 @@ class EpisodeLibrary:
                     self.pages.poll_soon(site)
             if reload_tree:
                 self.reset(load_header=False)
+                self.list_refresh_pending = True
             self.refresh_checks(lambda: self.set_busy(False))
 
         options = {'episode_id': episode_id} if episode_id is not None else {}
@@ -299,8 +300,12 @@ class EpisodeLibrary:
         self.selection.setEnabled(not busy and not self.filtered and not self.search_pending and self.selection_ready and not self.reading_checks)
         self.update_listing()
         if not busy:
+            # The debounce may have fired while a read or its checkbox update
+            # still owned the tree. Give the newest edit its turn.
+            if self.search_pending and not self.timer.isActive():
+                self.timer.start(0)
             self.refresh_completed_lists()
-            if not self.changing and self.pending_provider is not None:
+            if not self.changing and not self.search_pending and self.pending_provider is not None:
                 provider, self.pending_provider = self.pending_provider, None
                 if self.widget.isVisible():
                     self.show_provider(provider)
@@ -461,6 +466,10 @@ class EpisodeLibrary:
             result = {}
             for key, limit in scopes.items():
                 provider, series, _ = key
+                if series is not None:
+                    parent = result.get((provider, None, None))
+                    if not parent or not any(row['id'] == series for row in parent['items']):
+                        continue  # This series disappeared or was excluded during the search.
                 offset = 0
                 items = []
                 while True:
@@ -484,7 +493,6 @@ class EpisodeLibrary:
             if generation != self.generation:
                 self.set_busy(False)
                 if self.search_pending:
-                    self.timer.start(0)
                     return
                 if self.widget.isVisible():
                     self.show()
@@ -635,7 +643,7 @@ class EpisodeLibrary:
         self.refresh_completed_lists()
 
     def show_provider(self, provider):
-        if self.changing:
+        if self.changing or self.search_pending:
             # The current refresh can replace every item, including the one the card requested.
             self.pending_provider = provider
             return

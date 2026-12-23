@@ -38,6 +38,15 @@ class ActionsTests(unittest.TestCase):
                 self.actions.episode_inventory(series, offset)
         self.registry.episode_inventory.assert_called_once()
 
+    def test_inventory_search_is_validated_before_dispatch(self):
+        for args in ({'query': 'x' * 201}, {'initial': 'AA'}, {'order': 'random'}, {'series_id': '42', 'query': 'x'}):
+            with self.assertRaises(Refused):
+                self.actions.episode_inventory(**args)
+        self.registry.episode_inventory.assert_not_called()
+        self.actions.episode_inventory(query='moon', initial='M', order='desc')
+        self.registry.episode_inventory.assert_called_once_with(LOCAL_OWNER, LIBRARY, series_id=None,
+                                                               offset=0, query='moon', initial='M', order='desc')
+
     def test_unopened_provider_index_uses_the_selected_root_without_opening_a_runtime(self):
         with patch('comic_archive.episode_index.page', return_value={'initialized': False, 'items': []}) as read:
             self.assertFalse(self.actions.episode_inventory(provider='tappytoon')['initialized'])

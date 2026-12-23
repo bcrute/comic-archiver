@@ -456,6 +456,22 @@ class EpisodeLibraryTests(PagesCase):
         self.assertEqual(page.query.text(), '')
         self.assertTrue(page.selection.isEnabled())
 
+    def test_an_edit_during_checkbox_readback_runs_after_the_debounce_elapsed(self):
+        self.open('library')
+        page = self.pages.library
+        self.shell.held = []
+        page.query.setText('old')
+        page.refresh_view()
+        self.shell.finish(*self.shell.held.pop())
+        page.query.setText('latest')
+        page.timer.stop()
+        page.refresh_view()
+        self.shell.release()
+        self.assertTrue(page.timer.isActive())
+        page.refresh_view()
+        self.assertEqual(self.actions.named('episode_inventory')[-1][2]['query'], 'latest')
+        self.assertTrue(page.tree.isEnabled())
+
     def test_last_site_card_opens_after_an_in_flight_library_refresh(self):
         self.open('library')
         page = self.pages.library
