@@ -355,6 +355,30 @@ class ActivitySessionTest {
         assertEquals(0, app.fake.count("go"))
     }
 
+    @Test fun delayedInventoryFailureCannotReplaceANewerSearch() {
+        ready()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        app.fake.inventoryGate = entered to release
+        try {
+            compose.runOnIdle { app.controller.loadEpisodes("tapas") }
+            awaitState { entered.count == 0L }
+            compose.runOnIdle {
+                app.controller.searchEpisodes("old", "", false)
+                app.controller.searchEpisodes("Moon", "M", true)
+                app.controller.loadEpisodes("tapas")
+            }
+            awaitState { app.controller.state.value.episodes["tapas"]?.matched == 1 }
+            release.countDown()
+            awaitState { app.fake.inventoryReturned }
+            compose.waitForIdle()
+            assertEquals("Moon", app.controller.state.value.episodes["tapas"]?.rows?.single()?.title)
+            assertEquals(0, app.fake.count("go"))
+        } finally {
+            release.countDown()
+        }
+    }
+
     @Test fun activityRecreationRetainsExportCoordinatorAndLibraryQuery() {
         ready()
         val exports = app.exports
@@ -362,7 +386,7 @@ class ActivitySessionTest {
         compose.onNodeWithText("Series").performClick()
         compose.onNodeWithText("Find saved series").performTextInput("Test")
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithText("Clear search").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear search").assertIsDisplayed()
         compose.onNodeWithText("1 of 1 series").assertIsDisplayed()
         assertSame(exports, app.exports)
         assertEquals(0, app.fake.count("go"))
@@ -615,6 +639,8 @@ class LifecycleBridge : PythonBridge {
     @Volatile var libraryReadable = true
     @Volatile var statusPayload = """{"worker":{"running":true},"account":{"status":"running","phase":"archive"}}"""
     @Volatile var statusGate: Pair<CountDownLatch, CountDownLatch>? = null
+    @Volatile var inventoryGate: Pair<CountDownLatch, CountDownLatch>? = null
+    @Volatile var inventoryReturned = false
     @Volatile var workerStartGate: Pair<CountDownLatch, CountDownLatch>? = null
     val releasedStatus = AtomicInteger()
     @Volatile private var wifiOnly = true
@@ -637,6 +663,19 @@ class LifecycleBridge : PythonBridge {
             // The core writes the file where it was told to and answers its name only.
             val out = java.io.File(JSONObject(argsJson).getString("out_root")).apply { mkdirs() }
             java.io.File(out, "Comic Archiver log fixture.txt").writeText("the whole log")
+        }
+        if (op == "episode_inventory") {
+            val pending = synchronized(this) { inventoryGate.also { inventoryGate = null } }
+            pending?.let {
+                it.first.countDown()
+                check(it.second.await(20, TimeUnit.SECONDS))
+                inventoryReturned = true
+                return """{"ok":false}"""
+            }
+            val args = JSONObject(argsJson)
+            check(args.getString("initial") == "M" && args.getString("order") == "desc")
+            val title = args.getString("query")
+            return """{"ok":true,"result":{"matched":1,"eligible":816,"items":[{"id":"481","title":"$title","status":"Saved","format":"CBZ","access":"Free"}]}}"""
         }
         if (op == "worker_start") {
             val startGate = synchronized(this) { workerStartGate.also { workerStartGate = null } }

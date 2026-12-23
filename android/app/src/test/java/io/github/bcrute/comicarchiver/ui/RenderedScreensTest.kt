@@ -680,13 +680,41 @@ class RenderedScreensTest {
         compose.onNodeWithText("Pause").assertDoesNotExist()
     }
 
+    @Test fun seriesKeysPreserveLiteralPunctuationAndNonLatinMarks() {
+        assertEquals("villains cafe %_[]", normalizedTitle("  Villain’s  CAFÉ %_[] "))
+        assertEquals("strasse", normalizedTitle("Straße"))
+        assertEquals("M", initialOf(titleKey(normalizedTitle("“Moon” River"))))
+        assertEquals("T", initialOf(titleKey(normalizedTitle("The Moon"))))
+        assertEquals("0-9", initialOf(titleKey("7 Days")))
+        assertEquals("other", initialOf(titleKey("月")))
+        assertEquals("कि", normalizedTitle("कि"))
+        val rows = listOf("B", "A").map { IndexedSeries(LibrarySeriesUi(it, "“Moon” River", "EPUB", 2, 1)) }
+        assertEquals(listOf("A", "B"), matchingSeries(rows, Criteria("river", "M", "Title Z–A", "Novels")).map { it.seriesId })
+    }
+
+    @Test fun recordedSearchOpensTheSiteBlocksBulkAndRestoresTheCollapsedView() {
+        controller.state.value = controller.state.value.copy(sites = listOf(SiteChoice("tapas", "Tapas", true)))
+        show()
+        episodes()
+        compose.onNodeWithText("Find series").performTextInput("Moon")
+        compose.runOnIdle { controller.state.value = controller.state.value.copy(episodes = mapOf(
+            "tapas" to EpisodeList(listOf(EpisodeRow("481", "Moon", "Saved", "EPUB", "Free", true)),
+                loaded = true, eligible = 816, matched = 1))) }
+        compose.onNodeWithText("1 of 816 series").assertIsDisplayed()
+        compose.onNodeWithTag("comics-toggle-all").assertIsNotEnabled()
+        compose.onNodeWithTag("episodes-tapas/481").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Clear filters").performClick()
+        compose.onNodeWithTag("episodes-tapas/481").assertDoesNotExist()
+        assertEquals(0, controller.goCalls)
+    }
+
     @Test fun librarySearchHasAnHonestEmptyStateAndCanBeCleared() {
         show(); library()
         compose.onNodeWithText("Find saved series").performTextInput("no such title")
         compose.onNodeWithText("0 of 3 series").assertIsDisplayed()
         compose.onNodeWithText("No saved series match these filters.").assertIsDisplayed()
         compose.onNodeWithText("Alpha Comic").assertDoesNotExist()
-        compose.onNodeWithText("Clear search").performClick()
+        compose.onNodeWithContentDescription("Clear search").performClick()
         compose.onNodeWithText("3 of 3 series").assertIsDisplayed()
         compose.onNodeWithText("Alpha Comic").performScrollTo().assertIsDisplayed()
     }
@@ -694,9 +722,11 @@ class RenderedScreensTest {
     @Test fun searchAndFormatFilterWorkTogether() {
         show(); library()
         compose.onNodeWithText("Find saved series").performTextInput("  bEtA  ")
+        compose.onNodeWithText("Filters").performClick()
         compose.onNodeWithText("Novels").performClick()
         compose.onNodeWithText("1 of 3 series").assertIsDisplayed()
         compose.onNodeWithText("Beta Novel").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Filters").performClick()
         compose.onNodeWithText("Comics").performClick()
         compose.onNodeWithText("0 of 3 series").assertIsDisplayed()
         compose.onNodeWithText("Beta Novel").assertDoesNotExist()
@@ -704,13 +734,14 @@ class RenderedScreensTest {
 
     @Test fun sortChangesTheActualRowOrder() {
         show(); library()
+        compose.onNodeWithText("Filters").performClick()
         compose.onNodeWithText("Comics").performClick()
-        compose.onNodeWithText("Sort: Title A–Z").performClick()
+        compose.onNodeWithText("Filters").performClick()
         compose.onNodeWithText("Title Z–A").performClick()
         fun top(title: String) = compose.onNodeWithText(title).fetchSemanticsNode().boundsInRoot.top
         compose.onNodeWithText("Alpha Comic").performScrollTo().assertIsDisplayed()
         assertTrue(top("Zulu Comic") < top("Alpha Comic"))
-        compose.onNodeWithText("Sort: Title Z–A").performClick()
+        compose.onNodeWithText("Filters").performClick()
         compose.onNodeWithText("Most saved").performClick()
         compose.onNodeWithText("Zulu Comic").performScrollTo().assertIsDisplayed()
         assertTrue(top("Alpha Comic") < top("Zulu Comic"))
@@ -725,6 +756,7 @@ class RenderedScreensTest {
         }
         library()
         compose.onNodeWithText("Find saved series").performTextInput("Beta")
+        compose.onNodeWithText("Filters").performClick()
         compose.onNodeWithText("Novels").performClick()
         compose.onNode(hasText("Downloads") and hasClickAction()).performClick()
         library()
@@ -1414,24 +1446,24 @@ class RenderedScreensTest {
             }
         }
         library()
-        compose.onNodeWithText("Find saved series").performScrollTo().performClick()
+        compose.onNodeWithText("Find saved series").performClick()
         compose.runOnIdle {
             viewportHeight.value = 160.dp
             keyboardInsets(view, true)
         }
-        compose.onNodeWithText("Find saved series").performScrollTo().performTextInput("CompactNoMatch")
+        compose.onNodeWithText("Find saved series").performTextInput("CompactNoMatch")
         compose.onNodeWithText("CompactNoMatch").assertIsDisplayed()
         editorFitsViewport("Find saved series")
-        compose.onNodeWithText("Clear search").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear search").assertIsDisplayed()
         compose.runOnIdle {
             keyboardInsets(view, false)
             viewportHeight.value = 411.dp
         }
         compose.onNode(hasText("Library") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("Series").assertIsSelected()
-        compose.onNodeWithText("CompactNoMatch").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Clear search").performClick()
-        compose.onNodeWithText("3 of 3 series").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("CompactNoMatch").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithText("3 of 3 series").assertIsDisplayed()
         assertEquals(0, controller.goCalls)
     }
 

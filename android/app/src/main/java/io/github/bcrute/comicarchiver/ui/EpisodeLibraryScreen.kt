@@ -128,88 +128,87 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
             session.change(next, providers)
             onSearch(next.query, next.initial, next.descending)
         }
-    LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp).testTag("episode-library-list"),
-        state = scroll, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item(key = "heading") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // What this view is for, in its heading: it lists the whole account, not what is saved.
-                    Text(say("library.choose_what_to_download"), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    OutlinedButton(onClick = onRefresh, enabled = !changing) { Text(say("library.refresh")) }
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp).testTag("episode-library-list"),
+            state = scroll, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            item(key = "heading") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // What this view is for, in its heading: it lists the whole account, not what is saved.
+                        Text(say("library.choose_what_to_download"), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                        OutlinedButton(onClick = onRefresh, enabled = !changing) { Text(say("library.refresh")) }
+                    }
+                    val policies = sites.filter { it.enabled }.map { site ->
+                        val policy = bulkChoices[site.key]
+                        if (!policy.isNullOrEmpty()) policy else lists[site.key]?.takeIf { it.loaded && it.nextOffset == null && !it.failed }?.let {
+                            if (it.selectionExceptions.isNotEmpty() || it.rows.any { row -> row.mixed }) "mixed"
+                            else if (it.selectionDefault) "on" else "off"
+                        }
+                    }
+                    val ready = policies.isNotEmpty() && policies.none { it == null }
+                    val all = ready && policies.all { it == "on" }
+                    val none = ready && policies.all { it == "off" }
+                    val bulk = if (all) ToggleableState.On else if (none) ToggleableState.Off else ToggleableState.Indeterminate
+                    Row(Modifier.heightIn(min = 48.dp).testTag("comics-toggle-all").triStateToggleable(bulk, enabled = ready && !changing && !criteria.active,
+                        role = Role.Checkbox, onClick = { onChooseComics(!all, null, null, null) }),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        TriStateCheckbox(state = bulk, onClick = null)
+                        Text(if (all) say("library.uncheck_all") else say("library.check_all"))
+                    }
+                    if (criteria.active) Text(say("library.bulk_filtered"), style = MaterialTheme.typography.bodySmall)
+                    else Text(say("library.check_a_series_or_episode_to"), style = MaterialTheme.typography.bodySmall)
+                    if (notice != null) Text(notice, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("comic-selection-notice"))
+                    if (!criteria.active) Text(say("library.tap_a_series_to_see_its_episodes"), style = MaterialTheme.typography.bodySmall)
+                    if (!criteria.active) Text(say("library.saved_can_include_cloud_storage_this"),
+                        style = MaterialTheme.typography.bodySmall)
                 }
-                val policies = sites.filter { it.enabled }.map { site ->
-                    val policy = bulkChoices[site.key]
-                    if (!policy.isNullOrEmpty()) policy else lists[site.key]?.takeIf { it.loaded && it.nextOffset == null && !it.failed }?.let {
-                        if (it.selectionExceptions.isNotEmpty() || it.rows.any { row -> row.mixed }) "mixed"
-                        else if (it.selectionDefault) "on" else "off"
+            }
+            sites.filter { it.enabled }.forEach { site ->
+                val siteKey = EpisodeList.key(site.key)
+                val series = lists[siteKey]
+                val siteOpen = siteKey in opened
+                item(key = siteKey) {
+                    val status = if (series?.matched == 0 && (series.eligible ?: 0) > 0 && !series.failed)
+                        say("library.no_matches") else placeStatus(series, say("library.expand_to_view"), say("library.recorded_list"))
+                    EpisodeLine(site.name, status, listStatus[siteKey]?.takeIf { it.isNotBlank() }, 0, siteOpen,
+                        "episodes-$siteKey", enabled = !changing, onToggle = { toggle(site.key, null) })
+                }
+                if (!siteOpen || series == null) return@forEach
+                // Series out of view are named where they would be listed, so that they are not taken for lost.
+                leftOut[site.key]?.takeIf { it.isNotBlank() }?.let { note ->
+                    item(key = "$siteKey/left-out") {
+                        Text(note, Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, bottom = 8.dp)
+                            .testTag("episodes-left-out-$siteKey"), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                val ready = policies.isNotEmpty() && policies.none { it == null }
-                val all = ready && policies.all { it == "on" }
-                val none = ready && policies.all { it == "off" }
-                val bulk = if (all) ToggleableState.On else if (none) ToggleableState.Off else ToggleableState.Indeterminate
-                Row(Modifier.heightIn(min = 48.dp).testTag("comics-toggle-all").triStateToggleable(bulk, enabled = ready && !changing && !criteria.active,
-                    role = Role.Checkbox, onClick = { onChooseComics(!all, null, null, null) }),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    TriStateCheckbox(state = bulk, onClick = null)
-                    Text(if (all) say("library.uncheck_all") else say("library.check_all"))
-                }
-                if (criteria.active) Text(say("library.bulk_filtered"), style = MaterialTheme.typography.bodySmall)
-                else Text(say("library.check_a_series_or_episode_to"), style = MaterialTheme.typography.bodySmall)
-                if (notice != null) Text(notice, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("comic-selection-notice"))
-                if (!criteria.active) Text(say("library.tap_a_series_to_see_its_episodes"), style = MaterialTheme.typography.bodySmall)
-                if (!criteria.active) Text(say("library.saved_can_include_cloud_storage_this"),
-                    style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        sites.filter { it.enabled }.forEach { site ->
-            val siteKey = EpisodeList.key(site.key)
-            val series = lists[siteKey]
-            val siteOpen = siteKey in opened
-            item(key = siteKey) {
-                val status = if (series?.matched == 0 && (series.eligible ?: 0) > 0 && !series.failed)
-                    say("library.no_matches") else placeStatus(series, say("library.expand_to_view"), say("library.recorded_list"))
-                EpisodeLine(site.name, status, listStatus[siteKey]?.takeIf { it.isNotBlank() }, 0, siteOpen,
-                    "episodes-$siteKey", enabled = !changing, onToggle = { toggle(site.key, null) })
-            }
-            if (!siteOpen || series == null) return@forEach
-            // Series out of view are named where they would be listed, so that they are not taken for lost.
-            leftOut[site.key]?.takeIf { it.isNotBlank() }?.let { note ->
-                item(key = "$siteKey/left-out") {
-                    Text(note, Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, bottom = 8.dp)
-                        .testTag("episodes-left-out-$siteKey"), style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            series.rows.forEach { row ->
-                val seriesKey = EpisodeList.key(site.key, row.id)
-                val episodes = lists[seriesKey]
-                val seriesOpen = seriesKey in opened
-                item(key = seriesKey) {
-                    // A series whose episodes are not read yet has no format or access to say: say nothing of them.
-                    val unknown = say("library.unknown")
-                    EpisodeLine(row.title, placeStatus(episodes, row.status, row.status),
-                        "${row.format} · ${row.access}".takeIf { row.format != unknown || row.access != unknown },
-                        1, seriesOpen, "episodes-$seriesKey", onToggle = { toggle(site.key, row.id) },
-                        selected = row.selected, mixed = row.mixed, enabled = !changing,
-                        onSelected = { onChooseComics(it, site.key, row.id, null) })
-                }
-                if (!seriesOpen || episodes == null) return@forEach
-                episodes.rows.forEach { episode ->
-                    item(key = "$seriesKey/${episode.id}") {
-                        EpisodeLine(episode.title, episode.status, "${episode.format} · ${episode.access}", 2, null,
-                            "episode-$seriesKey/${episode.id}", null, selected = episode.selected, enabled = !changing,
-                            onSelected = { onChooseComics(it, site.key, row.id, episode.id) })
+                series.rows.forEach { row ->
+                    val seriesKey = EpisodeList.key(site.key, row.id)
+                    val episodes = lists[seriesKey]
+                    val seriesOpen = seriesKey in opened
+                    item(key = seriesKey) {
+                        // A series whose episodes are not read yet has no format or access to say: say nothing of them.
+                        val unknown = say("library.unknown")
+                        EpisodeLine(row.title, placeStatus(episodes, row.status, row.status),
+                            "${row.format} · ${row.access}".takeIf { row.format != unknown || row.access != unknown },
+                            1, seriesOpen, "episodes-$seriesKey", onToggle = { toggle(site.key, row.id) },
+                            selected = row.selected, mixed = row.mixed, enabled = !changing,
+                            onSelected = { onChooseComics(it, site.key, row.id, null) })
                     }
+                    if (!seriesOpen || episodes == null) return@forEach
+                    episodes.rows.forEach { episode ->
+                        item(key = "$seriesKey/${episode.id}") {
+                            EpisodeLine(episode.title, episode.status, "${episode.format} · ${episode.access}", 2, null,
+                                "episode-$seriesKey/${episode.id}", null, selected = episode.selected, enabled = !changing,
+                                onSelected = { onChooseComics(it, site.key, row.id, episode.id) })
+                        }
+                    }
+                    more(episodes, "$seriesKey/more", say("library.more_episodes"), 2) { onLoad(site.key, row.id) }
                 }
-                more(episodes, "$seriesKey/more", say("library.more_episodes"), 2) { onLoad(site.key, row.id) }
+                more(series, "$siteKey/more", say("library.more_series"), 1) { onLoad(site.key, null) }
             }
-            more(series, "$siteKey/more", say("library.more_series"), 1) { onLoad(site.key, null) }
         }
     }
-}
-
 }
 
 /** The desktop's second column for a site or a series: what it says before, while and after its list is read. */

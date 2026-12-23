@@ -54,6 +54,21 @@ internal data class Criteria(val query: String = "", val initial: String = "", v
     val descending get() = sort == "Title Z–A"
 }
 
+class LibrarySearchModel : androidx.lifecycle.ViewModel() {
+    private var library: String? = null
+    var recorded = SeriesSession()
+        private set
+    var saved = SeriesSession()
+        private set
+
+    fun select(id: String) {
+        if (library == id) return
+        library = id
+        recorded = SeriesSession()
+        saved = SeriesSession()
+    }
+}
+
 internal data class Place(val opened: List<String>, val key: Any?, val offset: Int)
 
 /** Scoped to a single working library in memory. No search text goes into saved instance state. */

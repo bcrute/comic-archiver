@@ -98,7 +98,7 @@ fun LibraryScreen(
     seriesFiles: Map<String, SeriesFiles> = emptyMap(),
     onLoadSeriesFiles: (String, Boolean) -> Unit = { _, _ -> },
     recordedSession: SeriesSession = remember { SeriesSession() },
-    savedSession: SeriesSession = remember { SeriesSession() },
+    savedSession: SeriesSession = androidx.lifecycle.viewmodel.compose.viewModel<LibrarySearchModel>().saved,
     listStatus: Map<String, String> = emptyMap(),
     onSearchEpisodes: (String, String, Boolean) -> Unit = { _, _, _ -> },
 ) {
@@ -208,53 +208,52 @@ private fun SeriesLibraryScreen(series: List<LibrarySeriesUi>, files: Map<String
             modifier = Modifier.weight(1f).padding(horizontal = 16.dp).testTag("series-library-list"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-        if (series.isEmpty()) {
-            item {
-                Text(
-                    say("library.nothing_finished_yet_saved_comics_appear"),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        } else if (matches.isEmpty()) {
-            item { Text(say("library.no_saved_series_match_these_filters")) }
-        } else {
-            matches.forEach { entry ->
-                val open = entry.folder in opened
-                item(key = "series/${entry.folder}") {
-                    SeriesCard(entry, open) { session.opened = if (open) opened - entry.folder else opened + entry.folder }
+            if (series.isEmpty()) {
+                item {
+                    Text(
+                        say("library.nothing_finished_yet_saved_comics_appear"),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
-                if (!open) return@forEach
-                val list = files[entry.folder]
-                list?.rows.orEmpty().forEach { file ->
-                    item(key = "file/${entry.folder}/${file.key}") { SeriesFileRow(file, entry.title, catalog, onOpen) }
-                }
-                // What stands under the rows: still reading, could not read, more to read, or nothing saved.
-                val tag = "series-files-${entry.folder}"
-                when {
-                    list == null || (list.loading && !list.loaded) -> item(key = "$tag/loading") {
-                        Text(say("library.loading"), Modifier.padding(start = 16.dp).testTag("$tag-loading"))
+            } else if (matches.isEmpty()) {
+                item { Text(say("library.no_saved_series_match_these_filters")) }
+            } else {
+                matches.forEach { entry ->
+                    val open = entry.folder in opened
+                    item(key = "series/${entry.folder}") {
+                        SeriesCard(entry, open) { session.opened = if (open) opened - entry.folder else opened + entry.folder }
                     }
-                    list.failed -> item(key = "$tag/failed") {
-                        TextButton(onClick = { onLoad(entry.folder, false) }, enabled = ready,
-                            modifier = Modifier.padding(start = 4.dp).testTag("$tag-retry")) {
-                            Text(say("library.could_not_read_retry"))
+                    if (!open) return@forEach
+                    val list = files[entry.folder]
+                    list?.rows.orEmpty().forEach { file ->
+                        item(key = "file/${entry.folder}/${file.key}") { SeriesFileRow(file, entry.title, catalog, onOpen) }
+                    }
+                    // What stands under the rows: still reading, could not read, more to read, or nothing saved.
+                    val tag = "series-files-${entry.folder}"
+                    when {
+                        list == null || (list.loading && !list.loaded) -> item(key = "$tag/loading") {
+                            Text(say("library.loading"), Modifier.padding(start = 16.dp).testTag("$tag-loading"))
                         }
-                    }
-                    list.more -> item(key = "$tag/more") {
-                        TextButton(onClick = { onLoad(entry.folder, true) }, enabled = ready && !list.loading,
-                            modifier = Modifier.padding(start = 4.dp).testTag("$tag-more")) {
-                            Text(if (list.loading) say("library.loading") else say("library.more_episodes"))
+                        list.failed -> item(key = "$tag/failed") {
+                            TextButton(onClick = { onLoad(entry.folder, false) }, enabled = ready,
+                                modifier = Modifier.padding(start = 4.dp).testTag("$tag-retry")) {
+                                Text(say("library.could_not_read_retry"))
+                            }
                         }
-                    }
-                    list.rows.isEmpty() -> item(key = "$tag/none") {
-                        Text(say("library.no_saved_files_in_this_view"), Modifier.padding(start = 16.dp))
+                        list.more -> item(key = "$tag/more") {
+                            TextButton(onClick = { onLoad(entry.folder, true) }, enabled = ready && !list.loading,
+                                modifier = Modifier.padding(start = 4.dp).testTag("$tag-more")) {
+                                Text(if (list.loading) say("library.loading") else say("library.more_episodes"))
+                            }
+                        }
+                        list.rows.isEmpty() -> item(key = "$tag/none") {
+                            Text(say("library.no_saved_files_in_this_view"), Modifier.padding(start = 16.dp))
+                        }
                     }
                 }
             }
         }
     }
-}
-
 }
 
 /**
