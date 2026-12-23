@@ -45,6 +45,7 @@ interface AppController {
      *  support with it attached; without an email app the log goes to the phone's Downloads. */
     fun emailSupport() {}
     /** Forget every list read for the Library, so each is read again when opened. */
+    fun searchEpisodes(query: String, initial: String, descending: Boolean) {}
     fun refreshEpisodes() {}
     /** Select future acquisitions; saved files are never deleted by this action. */
     fun listPreference(site: String, action: String) {}

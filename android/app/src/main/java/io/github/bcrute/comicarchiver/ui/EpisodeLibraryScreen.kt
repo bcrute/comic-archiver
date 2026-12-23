@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TriStateCheckbox
@@ -25,10 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -51,13 +46,63 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
                          onLoad: (String, String?) -> Unit, onRefresh: () -> Unit,
                          onChooseComics: (Boolean, String?, String?, String?) -> Unit = { _, _, _, _ -> },
                          changing: Boolean = false, notice: String? = null, requestedProvider: String? = null, bulkChoices: Map<String, String> = emptyMap(),
-                         leftOut: Map<String, String> = emptyMap(), onRequestConsumed: () -> Unit = {}) {
+                         leftOut: Map<String, String> = emptyMap(), onRequestConsumed: () -> Unit = {},
+                         session: SeriesSession = androidx.compose.runtime.remember { SeriesSession() },
+                         onSearch: (String, String, Boolean) -> Unit = { _, _, _ -> },
+                         listStatus: Map<String, String> = emptyMap()) {
     // Places opened on screen, by the same key as their lists.
-    var opened by rememberSaveable { mutableStateOf(listOf<String>()) }
-    val scroll = rememberLazyListState()
+    val opened = session.opened
+    val scroll = session.scroll
+    val criteria = session.criteria
+    val providers = sites.filter { it.enabled }.map { it.key }
+    val pages = providers.mapNotNull { lists[it] }
+    val count = when {
+        pages.any { it.failed } -> say("library.could_not_read_retry")
+        pages.size != providers.size || pages.any { !it.loaded || it.matched == null } -> say("library.loading")
+        else -> say("library.of_series", "size" to pages.sumOf { it.matched ?: 0 }, "size2" to pages.sumOf { it.eligible ?: 0 })
+    }
+    LaunchedEffect(providers, changing, lists.isEmpty()) {
+        if (!changing) onSearch(criteria.query, criteria.initial, criteria.descending)
+    }
+    LaunchedEffect(session.restore, lists, changing) {
+        val place = session.restore ?: return@LaunchedEffect
+        if (changing || opened.any { lists[it] == null || lists[it]?.loading == true }) return@LaunchedEffect
+        val anchor = place.key as? String
+        val keys = mutableListOf("heading")
+        for (site in providers) {
+            keys.add(site)
+            if (site !in opened) continue
+            if (!leftOut[site].isNullOrBlank()) keys.add("$site/left-out")
+            val series = lists[site] ?: continue
+            for (row in series.rows) {
+                val key = EpisodeList.key(site, row.id)
+                keys.add(key)
+                if (key !in opened) continue
+                val episodes = lists[key] ?: continue
+                episodes.rows.forEach { keys.add("$key/${it.id}") }
+                if (episodes.nextOffset != null) {
+                    keys.add("$key/more")
+                    if (anchor?.startsWith("$key/") == true && anchor !in keys && !episodes.failed) {
+                        onLoad(site, row.id)
+                        return@LaunchedEffect
+                    }
+                }
+            }
+            if (series.nextOffset != null) {
+                keys.add("$site/more")
+                if (anchor?.startsWith("$site/") == true && anchor !in keys && !series.failed) {
+                    onLoad(site, null)
+                    return@LaunchedEffect
+                }
+            }
+        }
+        val at = keys.indexOf(anchor)
+        scroll.scrollToItem(at.coerceAtLeast(0), if (at >= 0) place.offset else 0)
+        session.restore = null
+    }
     LaunchedEffect(requestedProvider) {
         if (requestedProvider != null) {
-            opened = listOf(requestedProvider)
+            session.opened = listOf(requestedProvider)
             scroll.scrollToItem(0)
             onRequestConsumed()
         }
@@ -71,14 +116,19 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
     fun toggle(site: String, seriesId: String?) {
         if (changing) return
         val key = EpisodeList.key(site, seriesId)
-        if (key in opened) opened = opened - key
+        if (key in opened) session.opened = opened - key
         else {
-            opened = opened + key
+            session.opened = opened + key
             // Opening reads the list, and reads it again after a failure, as on the desktop.
             if (lists[key]?.loaded != true) onLoad(site, seriesId)
         }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("episode-library-list"),
+    Column(Modifier.fillMaxSize()) {
+        SeriesSearch(criteria, count, false, enabled = !changing) { next ->
+            session.change(next, providers)
+            onSearch(next.query, next.initial, next.descending)
+        }
+    LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp).testTag("episode-library-list"),
         state = scroll, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item(key = "heading") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -98,18 +148,19 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
                 val all = ready && policies.all { it == "on" }
                 val none = ready && policies.all { it == "off" }
                 val bulk = if (all) ToggleableState.On else if (none) ToggleableState.Off else ToggleableState.Indeterminate
-                Row(Modifier.heightIn(min = 48.dp).testTag("comics-toggle-all").triStateToggleable(bulk, enabled = ready && !changing,
+                Row(Modifier.heightIn(min = 48.dp).testTag("comics-toggle-all").triStateToggleable(bulk, enabled = ready && !changing && !criteria.active,
                     role = Role.Checkbox, onClick = { onChooseComics(!all, null, null, null) }),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     TriStateCheckbox(state = bulk, onClick = null)
                     Text(if (all) say("library.uncheck_all") else say("library.check_all"))
                 }
-                Text(say("library.check_a_series_or_episode_to"), style = MaterialTheme.typography.bodySmall)
+                if (criteria.active) Text(say("library.bulk_filtered"), style = MaterialTheme.typography.bodySmall)
+                else Text(say("library.check_a_series_or_episode_to"), style = MaterialTheme.typography.bodySmall)
                 if (notice != null) Text(notice, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("comic-selection-notice"))
-                Text(say("library.tap_a_series_to_see_its_episodes"), style = MaterialTheme.typography.bodySmall)
-                Text(say("library.saved_can_include_cloud_storage_this"),
+                if (!criteria.active) Text(say("library.tap_a_series_to_see_its_episodes"), style = MaterialTheme.typography.bodySmall)
+                if (!criteria.active) Text(say("library.saved_can_include_cloud_storage_this"),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -118,7 +169,9 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
             val series = lists[siteKey]
             val siteOpen = siteKey in opened
             item(key = siteKey) {
-                EpisodeLine(site.name, placeStatus(series, say("library.expand_to_view"), say("library.recorded_list")), null, 0, siteOpen,
+                val status = if (series?.matched == 0 && (series.eligible ?: 0) > 0 && !series.failed)
+                    say("library.no_matches") else placeStatus(series, say("library.expand_to_view"), say("library.recorded_list"))
+                EpisodeLine(site.name, status, listStatus[siteKey]?.takeIf { it.isNotBlank() }, 0, siteOpen,
                     "episodes-$siteKey", enabled = !changing, onToggle = { toggle(site.key, null) })
             }
             if (!siteOpen || series == null) return@forEach
@@ -155,6 +208,8 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
             more(series, "$siteKey/more", say("library.more_series"), 1) { onLoad(site.key, null) }
         }
     }
+}
+
 }
 
 /** The desktop's second column for a site or a series: what it says before, while and after its list is read. */

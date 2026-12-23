@@ -214,10 +214,17 @@ class Actions:
             raise Refused('request_unavailable', error_text('request_unavailable'))
         return self._call('task', task_id)
 
-    def episode_inventory(self, series_id=None, offset=0, provider=None, *, saved_only=False):
+    def episode_inventory(self, series_id=None, offset=0, provider=None, *, saved_only=False, **search):
         """One local index page, without blocking acquisition controls."""
         from .discovery import observed_id
         site = sites.named(provider) if provider is not None else None
+        from .episode_index import validate_search
+        try:
+            if search and (series_id is not None or search.keys() - {'query', 'initial', 'order'}):
+                raise ValueError
+            validate_search(search.get('query', ''), search.get('initial', ''), search.get('order', 'asc'))
+        except (ValueError, ArchiveError):
+            raise Refused('request_unavailable', say('action.choose_a_recorded_series_and_a')) from None
         if (provider is not None and site is None
                 or series_id is not None and not observed_id(series_id)
                 or type(offset) is not int or not 0 <= offset <= 1_000_000):
@@ -231,11 +238,13 @@ class Actions:
                 from .episode_index import page
                 registry.resolve(LOCAL_OWNER, registry.workspace_id)
                 return page(sites.folder(Path(runtime.root), site) / 'Library', series_id=series_id,
-                            offset=offset, saved_only=saved_only)
+                            offset=offset, saved_only=saved_only, **search)
             except Exception as error:
                 LOG.warning('Episode index unavailable site=%s reason=%s', site.key, described(error))
                 raise Refused('request_unavailable', say('action.the_episode_list_could_not_be')) from None
-        return self._call('episode_inventory', locked=False, series_id=series_id, offset=offset,
+        if saved_only:
+            search['saved_only'] = True
+        return self._call('episode_inventory', locked=False, series_id=series_id, offset=offset, **search,
                           failed=say('action.the_episode_list_could_not_be'))
 
     def unsupported_titles(self, offset):
@@ -245,6 +254,15 @@ class Actions:
         workspace = registry.resolve(LOCAL_OWNER, registry.workspace_id)
         with Inventory(workspace.library, read_only=True) as inventory:
             return unsupported_titles(inventory, offset)
+
+    def library_series_count(self, cleared):
+        """Count unopened sites without building their tree rows."""
+        from pathlib import Path
+        from .episode_index import page
+        runtime, registry = self._registry()
+        registry.resolve(LOCAL_OWNER, registry.workspace_id)
+        return sum(page(sites.folder(Path(runtime.root), site) / 'Library', limit=1,
+                        saved_only=site.key in cleared)['eligible'] for site in sites.SITES if site.available)
 
     def library_comic_choices(self):
         """Read every provider's policy in the current working library."""

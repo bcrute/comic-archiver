@@ -26,7 +26,7 @@ class EpisodeIndexTests(unittest.TestCase):
             inventory.observe('43', 'Unenumerated series', [], 'fixture')
 
     def test_uninitialized_library_stays_uninitialized(self):
-        self.assertEqual(page(self.root), {'initialized': False, 'items': [], 'next_offset': None,
+        self.assertEqual(page(self.root), {'eligible': 0, 'matched': 0, 'initialized': False, 'items': [], 'next_offset': None,
                                           'comic_selection': {'default': True, 'exceptions': []}})
         self.assertFalse(self.root.exists())
 
@@ -101,3 +101,43 @@ class EpisodeIndexTests(unittest.TestCase):
         database.symlink_to(target)
         with self.assertRaises(ArchiveError):
             page(self.root)
+
+    def test_literal_search_initial_and_scope(self):
+        self.seed()
+        with Inventory(self.root) as inventory:
+            for index, title in enumerate(["Villain’s Return", "Cafe\u0301 %_[]", "“Moon” River", "The Moon", "7 Days", "月", "★ Star", "River Moon"]):
+                inventory.observe(str(100 + index), title, [], 'fixture')
+        for query, initial, ids in [
+                ("villains", "", ["100"]), ("  CAFE   %_[]", "", ["101"]), ("%", "", ["101"]),
+                ("river", "M", ["102"]), ("moon", "T", ["103"]), ("", "0-9", ["104"]),
+                ("", "other", ["106", "105"]), ("Moon", "R", ["107"])]:
+            with self.subTest(query=query, initial=initial):
+                result = page(self.root, query=query, initial=initial)
+                self.assertEqual([row['id'] for row in result['items']], ids)
+                self.assertEqual((result['matched'], result['eligible']), (len(ids), 10))
+        result = page(self.root, query='moon', saved_only=True)
+        self.assertEqual((result['matched'], result['eligible']), (0, 1))
+        for bad in [dict(query='a' * 201), dict(query=None), dict(order=[]), dict(initial='AA'), dict(series_id='42', query='x')]:
+            with self.assertRaises(ArchiveError):
+                page(self.root, **bad)
+
+    def test_large_inventory_orders_before_paging_and_summarizes_only_matches(self):
+        from time import perf_counter
+
+        with Inventory(self.root) as inventory:
+            inventory.db.executemany("INSERT INTO series VALUES(?,?,'fixture','','')", (
+                (str(n), 'Zebra' if n >= 1799 else f'Book {n}') for n in range(1000, 2000)))
+            inventory.db.executemany("""INSERT INTO episodes(id,series_id,title,access_state,observed_at,status)
+                VALUES(?,?,'Episode','tapas_free','','queued')""",
+                ((str(n), str(1000 + n // 80)) for n in range(80000)))
+            inventory.db.commit()
+        with patch('comic_archive.transport.Transport.get', side_effect=AssertionError('No provider request')):
+            for order in ('asc', 'desc'):
+                start = perf_counter()
+                first = page(self.root, order=order, query='zebra')
+                print('Series page seconds', order, perf_counter() - start)
+                self.assertEqual((first['matched'], first['eligible'], first['next_offset']), (201, 1000, 200))
+                last = page(self.root, order=order, query='zebra', offset=200)
+                self.assertEqual([item['id'] for item in first['items'] + last['items']], list(map(str, range(1799, 2000))))
+                self.assertIsNone(last['next_offset'])
+        self.assertEqual(page(self.root, order='desc')['items'][0]['id'], '1799')

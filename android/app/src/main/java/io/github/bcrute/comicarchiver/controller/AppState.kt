@@ -167,6 +167,8 @@ data class EpisodeList(
     val empty: String = "",
     val selectionDefault: Boolean = true,
     val selectionExceptions: Set<String> = emptySet(),
+    val matched: Int? = null,
+    val eligible: Int? = null,
 ) {
     companion object {
         /** The place of a site's series list, or of one series' episode list. */
@@ -179,7 +181,7 @@ data class EpisodeList(
             val items = result.optJSONArray("items") ?: return null
             val next = when (val value = result.opt("next_offset")) {
                 null, org.json.JSONObject.NULL -> null
-                is Int -> value.takeIf { it > 0 } ?: return null
+                is Int -> value.takeIf { it > (before.nextOffset ?: 0) } ?: return null
                 else -> return null
             }
             val rows = (0 until items.length()).map { index ->
@@ -200,8 +202,15 @@ data class EpisodeList(
                 (0 until entries.length()).map { entries.opt(it) as? String ?: return null }.toSet()
             }
             val known = before.rows.map { it.id }.toSet()
+            val matched = result.opt("matched") as? Int
+            val eligible = result.opt("eligible") as? Int
+            if (result.has("matched") || result.has("eligible")) {
+                if (matched == null || eligible == null || matched !in 0..eligible ||
+                    (before.loaded && (matched != before.matched || eligible != before.eligible))) return null
+            }
             return EpisodeList(before.rows + rows.filter { it.id !in known }, next, loaded = true,
-                empty = result.opt("empty") as? String ?: "", selectionDefault = default, selectionExceptions = exceptions)
+                empty = result.opt("empty") as? String ?: "", selectionDefault = default, selectionExceptions = exceptions,
+                matched = matched, eligible = eligible)
         }
     }
 }

@@ -26,7 +26,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -98,10 +97,12 @@ fun LibraryScreen(
     onRefreshEpisodes: () -> Unit = {},
     seriesFiles: Map<String, SeriesFiles> = emptyMap(),
     onLoadSeriesFiles: (String, Boolean) -> Unit = { _, _ -> },
+    recordedSession: SeriesSession = remember { SeriesSession() },
+    savedSession: SeriesSession = remember { SeriesSession() },
+    listStatus: Map<String, String> = emptyMap(),
+    onSearchEpisodes: (String, String, Boolean) -> Unit = { _, _, _ -> },
 ) {
     var view by rememberSaveable { mutableStateOf("Files") }
-    // The series opened in the Series view, by folder. Kept here so they are still open after another view.
-    var openedSeries by rememberSaveable { mutableStateOf(listOf<String>()) }
     var options by remember { mutableStateOf(false) }
     BackHandler(enabled = view in setOf("Export", "Folder", "Episodes")) { view = "Files" }
     LaunchedEffect(showFilesRequested) {
@@ -154,10 +155,10 @@ fun LibraryScreen(
                 Text(say("library.copy_finished_archives_to_a_folder"))
                 ExportPanel(exportState, onPickFolder, onStartExport, onStopExport, actionsEnabled)
             }
-            else if (view == "Series") SeriesLibraryScreen(series, seriesFiles, catalog, openedSeries,
-                { openedSeries = it }, onLoadSeriesFiles, onOpenFile, actionsEnabled)
+            else if (view == "Series") SeriesLibraryScreen(series, seriesFiles, catalog, savedSession, onLoadSeriesFiles, onOpenFile, actionsEnabled)
             else if (view == "Episodes") EpisodeLibraryScreen(sites, episodes, onLoadEpisodes, onRefreshEpisodes,
-                onChooseComics, comicChoicesBusy || !actionsEnabled, comicChoicesNotice, requestedProvider, bulkChoices, leftOut, onComicsRequestConsumed)
+                onChooseComics, comicChoicesBusy || !actionsEnabled, comicChoicesNotice, requestedProvider, bulkChoices, leftOut, onComicsRequestConsumed,
+                recordedSession, onSearchEpisodes, listStatus)
             else if (view == "Folder") FolderLibraryScreen(folderState, onFolderLoad, onOpenFolder,
                 onCloseFolder, onFolderQuery, onOpenFolderFile)
             else SavedFilesScreen(catalog, onCatalogQuery, onOpenFile, suggestion = comicsFolder) {}
@@ -172,73 +173,41 @@ fun LibraryScreen(
  */
 @Composable
 private fun SeriesLibraryScreen(series: List<LibrarySeriesUi>, files: Map<String, SeriesFiles>, catalog: CatalogState,
-                                opened: List<String>, onOpened: (List<String>) -> Unit,
+                                session: SeriesSession,
                                 onLoad: (String, Boolean) -> Unit, onOpen: (String) -> Unit, ready: Boolean) {
+    val opened = session.opened
     // An open card's files are read when it opens, and again whenever the card's own count of them changes.
     series.filter { it.folder in opened }.forEach { item ->
         key(item.folder) { LaunchedEffect(item.savedCount, ready) { if (ready) onLoad(item.folder, false) } }
     }
-    var query by rememberSaveable { mutableStateOf("") }
-    var format by rememberSaveable { mutableStateOf("All") }
-    var sort by rememberSaveable { mutableStateOf("Title A–Z") }
-    var sortOpen by remember { mutableStateOf(false) }
-    val matches = remember(series, query, format, sort) {
-        val needle = query.trim()
-        val filtered = series.filter {
-            it.title.contains(needle, ignoreCase = true) &&
-                (format == "All" || it.formatLabel == if (format == "Comics") "CBZ" else "EPUB")
-        }
-        val byTitle = compareBy<LibrarySeriesUi> { it.title.lowercase(java.util.Locale.ROOT) }
-            .thenBy { it.seriesId }
-        when (sort) {
-            "Title Z–A" -> filtered.sortedWith(byTitle.reversed())
-            "Most saved" -> filtered.sortedWith(
-                compareByDescending<LibrarySeriesUi> { it.savedCount }.then(byTitle))
-            else -> filtered.sortedWith(byTitle)
-        }
-    }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp).testTag("series-library-list"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(say("app.library"), style = MaterialTheme.typography.headlineSmall)
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it.take(200) },
-                    label = { Text(say("library.find_saved_series")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = if (query.isNotEmpty()) {
-                        { TextButton(onClick = { query = "" }) { Text(say("library.clear_search")) } }
-                    } else null,
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("All", "Comics", "Novels")) { choice ->
-                        FilterChip(
-                            selected = format == choice,
-                            onClick = { format = choice },
-                            label = { Text(libraryLabel(choice)) },
-                        )
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(say("library.of_series", "size" to matches.size, "size2" to series.size), Modifier.weight(1f))
-                    Box {
-                        TextButton(onClick = { sortOpen = true }) { Text(say("library.sort", "sort" to libraryLabel(sort))) }
-                        DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                            listOf("Title A–Z", "Title Z–A", "Most saved").forEach { choice ->
-                                DropdownMenuItem(
-                                    text = { Text(libraryLabel(choice)) },
-                                    onClick = { sort = choice; sortOpen = false },
-                                )
-                            }
-                        }
-                    }
+    val criteria = session.criteria
+    val index = remember(series) { series.map(::IndexedSeries) }
+    val matches = remember(index, criteria) { matchingSeries(index, criteria) }
+    LaunchedEffect(session.restore, matches, files) {
+        val place = session.restore ?: return@LaunchedEffect
+        val keys = buildList {
+            matches.forEach { entry ->
+                add("series/${entry.folder}")
+                if (entry.folder in opened) {
+                    val list = files[entry.folder]
+                    list?.rows.orEmpty().forEach { add("file/${entry.folder}/${it.key}") }
+                    if (list == null || list.failed || list.more || list.rows.isEmpty()) add("series-files/${entry.folder}")
                 }
             }
         }
+        val at = keys.indexOf(place.key)
+        session.scroll.scrollToItem(at.coerceAtLeast(0), if (at >= 0) place.offset else 0)
+        session.restore = null
+    }
+    Column(Modifier.fillMaxSize()) {
+        SeriesSearch(criteria, say("library.of_series", "size" to matches.size, "size2" to series.size), true) {
+            session.change(it, opened)
+        }
+        LazyColumn(
+            state = session.scroll,
+            modifier = Modifier.weight(1f).padding(horizontal = 16.dp).testTag("series-library-list"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         if (series.isEmpty()) {
             item {
                 Text(
@@ -252,7 +221,7 @@ private fun SeriesLibraryScreen(series: List<LibrarySeriesUi>, files: Map<String
             matches.forEach { entry ->
                 val open = entry.folder in opened
                 item(key = "series/${entry.folder}") {
-                    SeriesCard(entry, open) { onOpened(if (open) opened - entry.folder else opened + entry.folder) }
+                    SeriesCard(entry, open) { session.opened = if (open) opened - entry.folder else opened + entry.folder }
                 }
                 if (!open) return@forEach
                 val list = files[entry.folder]
@@ -284,6 +253,8 @@ private fun SeriesLibraryScreen(series: List<LibrarySeriesUi>, files: Map<String
             }
         }
     }
+}
+
 }
 
 /**

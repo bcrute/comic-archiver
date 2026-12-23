@@ -3,6 +3,7 @@ from html import escape
 
 from . import sites
 from .messages import say
+from .episode_index import INITIALS, normalize_title
 
 STATUS = {'archived': say('settings.saved'), 'queued': say('settings.pending'), 'downloading': say('dashboard.downloading'),
           'failed': say('library.download_failed'), 'unavailable': say('library.not_saved'), 'unsupported': say('library.unsupported')}
@@ -47,6 +48,8 @@ def episode_columns(row):
 
 def empty_text(value):
     """What a site or series with nothing listed under it says."""
+    if value.get('eligible') and value.get('matched') == 0:
+        return say('library.no_matches')
     return say('library.no_episodes_recorded') if value['initialized'] else say('library.not_indexed_yet')
 
 
@@ -89,6 +92,7 @@ class EpisodeLibrary:
         saved_note = say('library.saved_can_include_cloud_storage_this')
         self.saved_note = saved_note
         self.notice = kit.label(saved_note, 'muted')
+        self.add_search(box)
         self.tree = w.QTreeWidget()
         self.tree.setAccessibleName(say('library.library_episode_status'))
         self.tree.setAccessibleDescription(saved_note)
@@ -111,6 +115,91 @@ class EpisodeLibrary:
         self.tree.itemChanged.connect(self.changed)
         box.addWidget(self.tree, 1)
         box.addWidget(self.notice)
+
+    def add_search(self, box):
+        kit = self.kit
+        gui, core = kit.q.QtGui, kit.q.QtCore
+        self.query = kit.w.QLineEdit()
+        self.query.setAccessibleName(say('library.find_series'))
+        self.query.setPlaceholderText(say('library.find_series'))
+        self.query.setMaxLength(200)
+        self.query.setClearButtonEnabled(True)
+        self.initial = kit.combo([(key, say('library.starts_with', letter={
+            'other': say('library.initial_other'), '0-9': '0–9'}.get(key, key)) if key else say('library.any_letter'))
+            for key in INITIALS], wheel_changes=False)
+        self.initial.setAccessibleName(say('library.starts_with', letter='').strip())
+        self.order = kit.combo([('asc', say('library.sort.title_a_z')), ('desc', say('library.sort.title_z_a'))],
+                               wheel_changes=False)
+        self.order.setAccessibleName(say('library.sort', sort='').strip())
+        row = kit.row(self.query, self.initial, self.order, stretch=False)
+        row.layout().setStretch(0, 1)
+        box.addWidget(row)
+        self.count = kit.label('', 'muted')
+        self.bulk_hint = kit.label(say('library.bulk_filtered'), 'muted')
+        self.clear = kit.button(say('library.clear_filters'), self.clear_filters)
+        self.bulk_hint.hide()
+        self.clear.setEnabled(False)
+        summary = kit.row(self.count, self.bulk_hint)
+        summary.layout().addWidget(self.clear)
+        box.addWidget(summary)
+        self.baseline = None
+        self.filtered = self.search_pending = self.refreshing = False
+        self.timer = core.QTimer(self.widget)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.refresh_view)
+        self.query.textChanged.connect(self.search_changed)
+        self.initial.currentIndexChanged.connect(self.search_changed)
+        self.order.currentIndexChanged.connect(self.search_changed)
+        find = gui.QShortcut(gui.QKeySequence.StandardKey.Find, self.widget)
+        find.setContext(core.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        find.activated.connect(self.query.setFocus)
+        find.activated.connect(self.query.selectAll)
+        escape_key = gui.QShortcut(gui.QKeySequence('Escape'), self.widget)
+        escape_key.setContext(core.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        escape_key.setEnabled(False)
+        escape_key.activated.connect(self.query.clear)
+        self.query.textChanged.connect(lambda text: escape_key.setEnabled(bool(text)))
+
+    def clear_filters(self):
+        self.query.clear()
+        self.initial.setCurrentIndex(0)
+
+    def search_options(self):
+        return dict(query=self.query.text(), initial=self.initial.currentData(), order=self.order.currentData())
+
+    def position(self):
+        scopes = {}
+        for item in self.rows():
+            key = self.row_key(item)
+            parent = item.parent()
+            if key is not None and key[2] is None and item.isExpanded() and (parent is None or parent.isExpanded()):
+                scopes[key] = item.data(0, self.role).get('loaded_offset', 0)
+        return (scopes, self.row_key(self.tree.currentItem()), max(0, self.tree.currentColumn()),
+                self.row_key(self.tree.itemAt(1, 1)))
+
+    def search_changed(self):
+        active = bool(normalize_title(self.query.text()) or self.initial.currentData())
+        if active and self.baseline is None:
+            self.baseline = self.position()
+        self.filtered = active
+        self.bulk_hint.setVisible(active)
+        self.clear.setEnabled(active or bool(self.query.text()))
+        self.search_pending = True
+        self.generation += 1
+        self.reading_checks = False
+        self.tree.setEnabled(False)
+        self.selection.setEnabled(False)
+        self.count.setText(say('library.loading'))
+        self.timer.start(200)
+
+    def show_count(self, value):
+        if 'matched' not in value:
+            return
+        text = say('library.of_series', size=value['matched'], size2=value['eligible'])
+        self.count.setText(text)
+        gui = self.kit.q.QtGui
+        if gui.QAccessible.isActive() and hasattr(gui, 'QAccessibleAnnouncementEvent'):
+            gui.QAccessible.updateAccessibility(gui.QAccessibleAnnouncementEvent(self.count, text))
 
     def header_checkbox(self, header):
         from shiboken6 import isValid
@@ -155,7 +244,7 @@ class EpisodeLibrary:
         return checkbox
 
     def changed(self, item, column):
-        if self.setting_checks or self.changing or column != 0:
+        if self.setting_checks or self.changing or self.search_pending or column != 0:
             return
         data = item.data(0, self.role)
         if (not isinstance(data, dict) or 'selected' not in data
@@ -166,7 +255,7 @@ class EpisodeLibrary:
             self.choose(chosen, data['provider'], data['series_id'], data.get('episode_id'))
 
     def choose(self, chosen, provider=None, series_id=None, episode_id=None):
-        if self.changing:
+        if self.changing or self.search_pending or (provider is None and self.filtered):
             return
         self.set_busy(True)
 
@@ -198,9 +287,12 @@ class EpisodeLibrary:
 
     def set_busy(self, busy):
         self.changing = busy
-        self.tree.setEnabled(not busy)
+        self.tree.setEnabled(not busy and not self.search_pending)
+        for control in (self.query, self.order, self.initial):
+            control.setEnabled(not busy or self.refreshing)
+        self.clear.setEnabled((not busy or self.refreshing) and (self.filtered or bool(self.query.text())))
         self.refresh.setEnabled(not busy)
-        self.selection.setEnabled(not busy and self.selection_ready and not self.reading_checks)
+        self.selection.setEnabled(not busy and not self.filtered and not self.search_pending and self.selection_ready and not self.reading_checks)
         self.update_listing()
         if not busy:
             self.refresh_completed_lists()
@@ -337,24 +429,31 @@ class EpisodeLibrary:
         if self.changing:
             return
         self.list_refresh_pending = False
-        scopes = {}
-        for item in self.rows():
-            key = self.row_key(item)
-            parent = item.parent()
-            if key is not None and key[2] is None and item.isExpanded() and (parent is None or parent.isExpanded()):
-                scopes[key] = item.data(0, self.role).get('loaded_offset', 0)
-        current = self.row_key(self.tree.currentItem())
-        column = max(0, self.tree.currentColumn())
-        anchor = self.row_key(self.tree.itemAt(1, 1))
-        scroll = self.tree.verticalScrollBar()
-        previous_scroll = scroll.value()
+        self.timer.stop()
+        changed = self.search_pending
+        self.search_pending = False
+        options = self.search_options()
+        scopes, current, column, anchor = self.position()
+        restoring = changed and not self.filtered and self.baseline is not None
+        if restoring:
+            scopes, current, column, anchor = self.baseline
+            scopes = dict(scopes)
+        elif changed or self.filtered and not scopes:
+            scopes = {(site.key, None, None): 0 for site in sites.SITES if site.available}
+            current = anchor = None
+        opened = set(scopes)
+        for site in sites.SITES:
+            if site.available:
+                scopes.setdefault((site.key, None, None), 0)
+        self.refreshing = True
+        self.generation += 1
         generation = self.generation
         actions = self.pages.actions
         saved_only = {key[0]: self.is_list_cleared(key[0]) for key in scopes}
         self.set_busy(True)
         self.notice.setText(say('library.refreshing_the_library'))
 
-        def read():
+        def read(search=options):
             result = {}
             for key, limit in scopes.items():
                 provider, series, _ = key
@@ -362,9 +461,14 @@ class EpisodeLibrary:
                 items = []
                 while True:
                     options = {'saved_only': True} if saved_only[provider] else {}
+                    if series is None:
+                        options.update(search)
                     value = actions.episode_inventory(provider=provider, series_id=series, offset=offset, **options)
                     items.extend(value['items'])
                     following = value['next_offset']
+                    if restoring and series is None and anchor and anchor[0] == provider and anchor[1] and following:
+                        if not any(row['id'] == anchor[1] for row in items):
+                            limit = following
                     if following is None or not offset < following <= limit:
                         result[key] = dict(value, items=items, loaded_offset=offset)
                         break
@@ -372,15 +476,26 @@ class EpisodeLibrary:
             return result
 
         def done(values, error):
+            self.refreshing = False
             if generation != self.generation:
                 self.set_busy(False)
+                if self.search_pending:
+                    self.timer.start(0)
+                    return
                 if self.widget.isVisible():
                     self.show()
                 return
             if error:
+                self.count.setText(say('library.could_not_read_retry'))
+                if changed:
+                    self.reset(load_header=False)
+                    for index in range(self.tree.topLevelItemCount()):
+                        self.tree.topLevelItem(index).setText(1, say('library.could_not_read_retry'))
                 self.notice.setText(say('library.could_not_refresh_the_library_try'))
                 self.set_busy(False)
                 return
+            if restoring:
+                self.baseline = None
             self.reset(load_header=False)
             blocked = self.tree.blockSignals(True)
             try:
@@ -388,6 +503,9 @@ class EpisodeLibrary:
                     provider = self.tree.topLevelItem(index)
                     value = values.get(self.row_key(provider))
                     if value is None:
+                        continue
+                    if self.row_key(provider) not in opened:
+                        self.show_count(value)
                         continue
                     self.populate(provider, provider.data(0, self.role), value)
                     provider.setExpanded(True)
@@ -403,7 +521,7 @@ class EpisodeLibrary:
                 if anchor is not None and anchor in restored:
                     self.tree.scrollToItem(restored[anchor], self.kit.w.QAbstractItemView.ScrollHint.PositionAtTop)
                 else:
-                    scroll.setValue(previous_scroll)
+                    self.tree.scrollToTop()
             finally:
                 self.tree.blockSignals(blocked)
             self.notice.setText(self.saved_note)
@@ -416,6 +534,18 @@ class EpisodeLibrary:
         from .comic_selection import includes, includes_episode
         generation = self.generation
         self.reading_checks = True
+        if not self.count.text() and not self.filtered and hasattr(self.pages.actions, 'library_series_count'):
+            actions = self.pages.actions
+            cleared = {site.key for site in sites.SITES if site.available and self.is_list_cleared(site.key)}
+
+            def counted(total, error):
+                if generation == self.generation and not self.count.text():
+                    if error:
+                        self.count.setText(say('library.could_not_read_retry'))
+                    else:
+                        self.show_count(dict(matched=total, eligible=total))
+
+            self.pages.run(lambda: actions.library_series_count(cleared), counted)
         self.selection.setEnabled(False)
 
         def done(values, error):
@@ -460,7 +590,7 @@ class EpisodeLibrary:
                 if then:
                     then()
                 else:
-                    self.selection.setEnabled(self.selection_ready and not self.changing)
+                    self.selection.setEnabled(self.selection_ready and not self.changing and not self.filtered and not self.search_pending)
 
         self.pages.run(self.pages.actions.library_comic_choices, done)
 
@@ -515,6 +645,14 @@ class EpisodeLibrary:
                 return
 
     def reset(self, *, load_header=True):
+        if load_header:
+            self.clear_filters()
+            self.order.setCurrentIndex(0)
+            self.timer.stop()
+            self.baseline = None
+            self.search_pending = False
+            self.count.clear()
+            self.tree.setEnabled(True)
         self.generation += 1
         self.reading_checks = self.selection_ready = False
         self.selection.setEnabled(False)
@@ -544,6 +682,8 @@ class EpisodeLibrary:
             if generation != self.generation:
                 return  # A folder change or explicit refresh discarded this tree.
             if error is not None:
+                if data['series_id'] is None:
+                    self.count.setText(say('library.could_not_read_retry'))
                 data['state'] = 'error'
                 item.setData(0, self.role, data)
                 item.setText(1, say('library.could_not_read_retry'))
@@ -552,6 +692,8 @@ class EpisodeLibrary:
             self.populate(item, data, value)
 
         options = {'saved_only': True} if self.is_list_cleared(data['provider']) else {}
+        if data['series_id'] is None and (self.filtered or self.order.currentIndex()):
+            options.update(self.search_options())
         self.pages.run(lambda: actions.episode_inventory(series_id=data['series_id'], offset=data['offset'],
                                                          provider=data['provider'], **options), done)
 
@@ -565,6 +707,7 @@ class EpisodeLibrary:
         parent.setData(0, self.role, parent_data)
         existing = [parent.child(index).data(0, self.role) for index in range(parent.childCount())]
         if data['series_id'] is None:
+            self.show_count(value)
             identifiers = {entry.get('series_id') for entry in existing if isinstance(entry, dict) and entry.get('offset') == 0}
             for row in value['items']:
                 if row['id'] in identifiers:
@@ -594,7 +737,7 @@ class EpisodeLibrary:
         if more:
             parent.takeChild(parent.indexOfChild(item))
         else:
-            if data['series_id'] is None and self.is_list_cleared(data['provider']):
+            if data['series_id'] is None and self.is_list_cleared(data['provider']) and not value.get('eligible'):
                 text = say('library.saved_episodes_only') if value['items'] else say('library.list_cleared')
             else:
                 text = data.get('summary', say('library.recorded_list')) if value['items'] else empty_text(value)

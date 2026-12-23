@@ -304,6 +304,16 @@ class EpisodeInventoryBridgeTests(OpenedLibrary):
             inventory.mark('81', 'archived')
             inventory.observe('43', 'Unenumerated series', [], 'fixture')
 
+    def test_series_search_is_local_and_limited_to_series(self):
+        self.seed(self.root / "Library")
+        def read(**options):
+            return self.call("episode_inventory", base_root=str(self.root), site="tapas", **options)
+        result = read(query="NAME", initial="S", order="desc")["result"]
+        self.assertEqual((result["eligible"], result["matched"], result["items"][0]["id"]), (2, 1, "42"))
+        for options in (dict(query=9), dict(initial="AB"), dict(order="sql"), dict(query="x", series_id="42"),
+                        dict(unsupported_titles=True, query="x")):
+            self.assertFalse(read(**options)["ok"])
+
     def test_a_sites_series_and_a_series_episodes_are_listed_as_on_the_desktop(self):
         from comic_archive import window_library
         from comic_archive.episode_index import page
@@ -312,7 +322,7 @@ class EpisodeInventoryBridgeTests(OpenedLibrary):
         listed = self.call('episode_inventory', base_root=str(self.root), site='tapas')
         self.assertTrue(listed['ok'], listed)
         recorded = page(library)['items']
-        self.assertEqual(listed['result'], {'next_offset': None, 'empty': '',
+        self.assertEqual(listed['result'], {'matched': 2, 'eligible': 2, 'next_offset': None, 'empty': '',
             'comic_selection': {'default': True, 'exceptions': []}, 'items': [
             dict(zip(('title', 'status', 'format', 'access'), window_library.series_columns(row), strict=True), id=row['id'], selected=True)
             for row in recorded]})
@@ -350,7 +360,7 @@ class EpisodeInventoryBridgeTests(OpenedLibrary):
         import shutil
         shutil.rmtree(self.root / 'Library' / '.archive-state', ignore_errors=True)
         fresh = self.call('episode_inventory', base_root=str(self.root), site='tapas')
-        self.assertEqual(fresh['result'], {'items': [], 'next_offset': None, 'empty': 'Not indexed yet',
+        self.assertEqual(fresh['result'], {'matched': 0, 'eligible': 0, 'items': [], 'next_offset': None, 'empty': 'Not indexed yet',
                                          'comic_selection': {'default': True, 'exceptions': []}})
         self.assertFalse((self.root / 'Library' / '.archive-state' / 'inventory.sqlite3').exists())
         unopened = self.call('episode_inventory', base_root=str(self.root), site='webtoon')

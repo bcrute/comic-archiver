@@ -382,10 +382,10 @@ class LocalWorkspaceRegistry:
         with LibraryLock(self.resolve(owner, workspace_id).library):
             pass
 
-    def episode_inventory(self, owner, workspace_id, series_id=None, offset=0):
+    def episode_inventory(self, owner, workspace_id, series_id=None, offset=0, **search):
         """Recorded acquisition indicators, independent of the saved-file catalog."""
         from .episode_index import page
-        return page(self.resolve(owner, workspace_id).library, series_id=series_id, offset=offset)
+        return page(self.resolve(owner, workspace_id).library, series_id=series_id, offset=offset, **search)
 
     def resolve(self, owner, workspace_id):
         if owner != LOCAL_OWNER or workspace_id != self.workspace_id:

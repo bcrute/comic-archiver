@@ -1213,7 +1213,9 @@ def _episode_inventory(args):
     base = _path_arg(args, "base_root")
     site, series, offset = args.get("site"), args.get("series_id"), args.get("offset", 0)
     issues = args.get("unsupported_titles", False)
-    if (not set(args) <= {"base_root", "site", "series_id", "offset", "unsupported_titles"} or not isinstance(site, str)
+    search = {key: args[key] for key in ("query", "initial", "order") if key in args}
+    if (search and (issues or series is not None)
+            or not set(args) <= {"base_root", "site", "series_id", "offset", "unsupported_titles", *search} or not isinstance(site, str)
             or type(issues) is not bool or issues and series is not None):
         raise _BridgeError("bad_request", "Choose a recorded series and a supported episode-list page.")
 
@@ -1242,7 +1244,7 @@ def _episode_inventory(args):
                 with Inventory(workspace.library, read_only=True) as inventory:
                     return unsupported_titles(inventory, offset)
             hidden = list_hidden(workspace)
-            value = page(workspace.library, series_id=series, offset=offset, **({'saved_only': True} if hidden else {}))
+            value = page(workspace.library, series_id=series, offset=offset, **search, **({'saved_only': True} if hidden else {}))
         except (OSError, sqlite3.Error):
             raise ArchiveError("The episode list could not be read. Retry when the library is available.") from None
         columns = words.series_columns if series is None else words.episode_columns
@@ -1254,7 +1256,8 @@ def _episode_inventory(args):
             if row.get('mixed'):
                 item['mixed'] = True
             items.append(item)
-        return {"items": items, "next_offset": value["next_offset"],
+        return {**{key: value[key] for key in ("matched", "eligible") if key in value},
+                "items": items, "next_offset": value["next_offset"],
                 'comic_selection': value['comic_selection'],
                 "empty": "" if items or offset else (say('library.list_cleared') if hidden else words.empty_text(value))}
 

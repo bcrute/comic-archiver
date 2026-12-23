@@ -311,7 +311,7 @@ class DefaultAppController(
         }
     }
     /** Raised when the lists are forgotten, so an answer still on its way is dropped. */
-    private var episodesVersion = 0L
+    @Volatile private var episodesVersion = 0L
 
     override suspend fun issueTitles(site: String, offset: Int): IssueTitlePage? {
         if (!workspaceReady || offset < 0) return null
@@ -331,23 +331,45 @@ class DefaultAppController(
         return page.takeIf { current(target, version) }
     }
 
+    private data class Search(val query: String = "", val initial: String = "", val descending: Boolean = false)
+    private var search = Search()
+    private var readAfter = 0L
+
+    override fun searchEpisodes(query: String, initial: String, descending: Boolean) {
+        val next = Search(query, initial, descending)
+        if (next != search) {
+            search = next
+            readAfter = SystemClock.elapsedRealtime() + 200
+            refreshEpisodes()
+        }
+        // Even a collapsed site needs an accurate count.
+        _state.value.sites.filter { it.enabled && it.key !in _state.value.episodes }.forEach { loadEpisodes(it.key) }
+    }
+
     override fun loadEpisodes(site: String, seriesId: String?) {
         val key = EpisodeList.key(site, seriesId)
         val before = _state.value.episodes[key] ?: EpisodeList()
         if (before.loading || (before.loaded && before.nextOffset == null) || !workspaceReady || _state.value.settingsBusy) return
         val target = location; val version = episodesVersion
+        val criteria = search
+        val wait = readAfter - SystemClock.elapsedRealtime()
         _state.value = _state.value.copy(episodes = _state.value.episodes + (key to before.copy(loading = true, failed = false)))
         scope.launch(Dispatchers.IO) {
+            if (wait > 0) delay(wait)
+            if (version != episodesVersion) return@launch
             val read = try {
                 val args = JSONObject().put("base_root", target.base.absolutePath).put("site", site)
                     .put("offset", before.nextOffset ?: 0)
                 if (seriesId != null) args.put("series_id", seriesId)
+                else args.put("query", criteria.query).put("initial", criteria.initial)
+                    .put("order", if (criteria.descending) "desc" else "asc")
                 EpisodeList.parse(JSONObject(bridge.dispatch("episode_inventory", args.toString())), before)
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (_: Exception) { null }
             withContext(Dispatchers.Main) {
                 // The lists belong to the working library, whichever of its sites is shown.
-                if (version != episodesVersion || _state.value.libraryId != target.libraryId) return@withContext
+                if (version != episodesVersion || _state.value.libraryId != target.libraryId ||
+                    _state.value.episodes[key]?.nextOffset != before.nextOffset) return@withContext
                 _state.value = _state.value.copy(episodes = _state.value.episodes +
                     (key to (read ?: before.copy(loading = false, failed = true))))
             }
@@ -639,6 +661,11 @@ class DefaultAppController(
                             workspaceReady = true
                             try { surfaceRelease?.invoke() } catch (_: Exception) { }
                             signInWebView = null
+                            if (target.libraryId != before.libraryId) {
+                                episodesVersion++
+                                search = Search()
+                                readAfter = 0L
+                            }
                             _state.value = AppState(target.key, engine.state.value, returning?.download ?: DownloadState.Held,
                                 emptyList(), null, theme = before.theme, sites = before.sites, libraryId = target.libraryId,
                                 libraryBusy = before.libraryBusy, workspaceReady = true,

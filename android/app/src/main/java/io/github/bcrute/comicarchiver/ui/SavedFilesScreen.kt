@@ -62,6 +62,7 @@ fun SavedFilesScreen(state: CatalogState, onQuery: (CatalogQuery, Boolean) -> Un
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(say("library.saved_files"), style = MaterialTheme.typography.headlineSmall)
+                Text(say("library.series_hint"), style = MaterialTheme.typography.bodySmall)
                 suggestion()
                 OutlinedTextField(value = draft, onValueChange = { draft = it.take(200) },
                     label = { Text(say("library.find_saved_files")) }, singleLine = true, enabled = !state.loading,

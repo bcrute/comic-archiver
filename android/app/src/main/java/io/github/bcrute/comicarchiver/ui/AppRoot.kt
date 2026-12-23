@@ -107,6 +107,8 @@ fun ComicArchiverAppRoot(
         tab = AppTab.LIBRARY
     }
     val tabState = rememberSaveableStateHolder()
+    val recordedSession = remember(state.libraryId) { SeriesSession() }
+    val savedSession = remember(state.libraryId) { SeriesSession() }
     val signingIn = state.signIn is SignInState.Page || state.signIn is SignInState.Settling ||
         state.signIn is SignInState.Restoring || state.signIn.couldNotOpen()
     BackHandler(enabled = switchingLibrary || tab != AppTab.SAVING || signingIn) {
@@ -273,6 +275,9 @@ fun ComicArchiverAppRoot(
                                 onFilesRequestConsumed = { showFilesRequested = false },
                                 requestedProvider = requestedComicsProvider,
                                 onComicsRequestConsumed = { requestedComicsProvider = null },
+                                recordedSession = recordedSession, savedSession = savedSession,
+                                onSearchEpisodes = controller::searchEpisodes,
+                                listStatus = state.siteCards.filter { it.listOnly }.associate { it.site to it.pill },
                                 sites = state.sites, episodes = state.episodes, bulkChoices = state.siteCards.associate { it.site to it.bulk },
                                 leftOut = state.siteCards.associate { it.site to it.leftOut },
                                 onLoadEpisodes = controller::loadEpisodes, onRefreshEpisodes = controller::refreshEpisodes,

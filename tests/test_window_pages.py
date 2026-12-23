@@ -423,6 +423,39 @@ class HelperTests(unittest.TestCase):
 
 
 class EpisodeLibraryTests(PagesCase):
+    def test_search_opens_a_collapsed_site_and_protects_hidden_choices(self):
+        self.open('library')
+        page = self.pages.library
+        page.query.setText('sample')
+        page.initial.setCurrentIndex(19)
+        page.refresh_view()
+        self.assertTrue(page.tree.topLevelItem(0).isExpanded())
+        self.assertEqual(self.actions.named('episode_inventory')[-1][2]['initial'], 'S')
+        self.assertFalse(page.selection.isEnabled())
+        page.choose(False)
+        self.assertFalse(self.actions.named('choose_comics'))
+        page.order.setCurrentIndex(1)
+        page.clear.click()
+        page.refresh_view()
+        self.assertFalse(page.tree.topLevelItem(0).isExpanded())
+        self.assertTrue(page.selection.isEnabled())
+        self.assertEqual(page.order.currentData(), 'desc')
+
+    def test_edits_invalidate_a_pending_search_and_folder_change_forgets_it(self):
+        self.open('library')
+        page = self.pages.library
+        self.shell.held = []
+        page.query.setText('old')
+        page.refresh_view()
+        page.query.setText('new')
+        self.shell.release()
+        self.assertFalse(page.tree.isEnabled())
+        page.refresh_view()
+        self.assertEqual(self.actions.named('episode_inventory')[-1][2]['query'], 'new')
+        page.reset()
+        self.assertEqual(page.query.text(), '')
+        self.assertTrue(page.selection.isEnabled())
+
     def test_last_site_card_opens_after_an_in_flight_library_refresh(self):
         self.open('library')
         page = self.pages.library

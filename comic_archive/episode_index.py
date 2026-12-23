@@ -1,5 +1,6 @@
 """Paged, read-only episode indicators from the acquisition inventory."""
 from pathlib import Path
+import unicodedata
 
 from .discovery import observed_id
 from .inventory import Inventory
@@ -46,16 +47,94 @@ def recorded_format(path):
     return None
 
 
-def page(root, series_id=None, offset=0, limit=PAGE_SIZE, *, saved_only=False):
+INITIALS = ('', *'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '0-9', 'other')
+
+
+def normalize_title(text):
+    result = []
+    latin = False
+    for char in unicodedata.normalize('NFD', text.casefold()):
+        if char in "'‘’":
+            continue
+        if unicodedata.category(char).startswith('M'):
+            if latin:
+                continue
+        else:
+            latin = unicodedata.name(char, '').startswith('LATIN ')
+        result.append(char)
+    return ' '.join(''.join(result).split())
+
+
+def title_key(text):
+    for index, char in enumerate(text):
+        if not char.isspace() and not unicodedata.category(char).startswith('P'):
+            return text[index:]
+    return ''
+
+
+def initial_of(key):
+    char = key[:1]
+    if 'a' <= char <= 'z':
+        return char.upper()
+    return '0-9' if '0' <= char <= '9' else 'other'
+
+
+def validate_search(query, initial, order):
+    if (not isinstance(query, str) or len(query) > 200 or initial not in INITIALS
+            or order not in ('asc', 'desc')):
+        raise ArchiveError('Choose a supported series search.')
+
+
+def series_page(db, saved_only, query, initial, order, offset, limit):
+    from . import series_scope
+
+    # Only title/identity pairs participate in sorting. Stable sort retains ID order
+    # in both directions. Summarize episodes for at most one page.
+    excluded = series_scope.left_out(db)
+    needle = normalize_title(query)
+    eligible = 0
+    matches = []
+    for identity, title in db.execute("""SELECT id,title FROM series s WHERE ?=0 OR EXISTS
+            (SELECT 1 FROM episodes WHERE series_id=s.id AND status='archived') ORDER BY id""", (saved_only,)):
+        if identity in excluded:
+            continue
+        eligible += 1
+        text = normalize_title(title)
+        if needle not in text:
+            continue
+        key = title_key(text)
+        if not initial or initial_of(key) == initial:
+            matches.append((key, identity))
+    matches.sort(key=lambda pair: pair[0], reverse=order == 'desc')
+    totals = {'eligible': eligible, 'matched': len(matches)}
+    ids = [identity for _, identity in matches[offset:offset + limit]]
+    if not ids:
+        return [], totals
+    placeholders = ','.join('?' for _ in ids)
+    rows = db.execute(f"""SELECT s.id,s.title,COUNT(e.id) AS episodes,
+            COALESCE(SUM(e.status='archived'),0) AS saved,
+            GROUP_CONCAT(DISTINCT recorded_format(e.archive_path)) AS formats,
+            GROUP_CONCAT(DISTINCT recorded_access(e.access_state,e.id)) AS access_kinds FROM series s
+            LEFT JOIN episodes e ON e.series_id=s.id AND (?=0 OR e.status='archived')
+            WHERE s.id IN ({placeholders}) GROUP BY s.id""", (saved_only, *ids))  # noqa: S608
+    by_id = {row['id']: row for row in rows}
+    return [by_id[identity] for identity in ids], totals
+
+
+def page(root, series_id=None, offset=0, limit=PAGE_SIZE, *, saved_only=False, query='', initial='', order='asc'):
     """No provider calls, directory enumeration, reconciliation or archive reads."""
     if (type(offset) is not int or not 0 <= offset <= 1_000_000
             or type(limit) is not int or not 1 <= limit <= PAGE_SIZE
             or series_id is not None and not observed_id(series_id)):
         raise ArchiveError('Choose a recorded series and a supported episode-list page.')
+    validate_search(query, initial, order)
+    if series_id is not None and (query or initial or order != 'asc'):
+        raise ArchiveError('Search applies only to series.')
+    totals = {'matched': 0, 'eligible': 0} if series_id is None else {}
     root = Path(root)
     database = root / '.archive-state' / 'inventory.sqlite3'
     if not database.is_file():
-        return {'initialized': False, 'items': [], 'next_offset': None,
+        return {**totals, 'initialized': False, 'items': [], 'next_offset': None,
                 'comic_selection': {'default': True, 'exceptions': []}}
     with Inventory(root, read_only=True) as inventory:
         expirations = {}
@@ -66,18 +145,7 @@ def page(root, series_id=None, offset=0, limit=PAGE_SIZE, *, saved_only=False):
             lambda mark, key: access_kind(mark, expirations.get(key)) if key is not None else None,
             deterministic=True)
         if series_id is None:
-            from . import series_scope
-            # A series left out while Free is switched off is not listed: nothing of it can be chosen or saved.
-            out = series_scope.left_out(inventory.db)
-            inventory.db.create_function('left_out', 1, lambda key: key in out, deterministic=True)
-            rows = inventory.db.execute('''SELECT s.id,s.title,COUNT(e.id) AS episodes,
-                COALESCE(SUM(e.status='archived'),0) AS saved,
-                GROUP_CONCAT(DISTINCT recorded_format(e.archive_path)) AS formats,
-                GROUP_CONCAT(DISTINCT recorded_access(e.access_state,e.id)) AS access_kinds FROM series s
-                LEFT JOIN episodes e ON e.series_id=s.id AND (?=0 OR e.status='archived')
-                WHERE (?=0 OR e.id IS NOT NULL) AND NOT left_out(s.id) GROUP BY s.id
-                ORDER BY s.title COLLATE NOCASE,s.id LIMIT ? OFFSET ?''',
-                (saved_only, saved_only, limit + 1, offset)).fetchall()
+            rows, totals = series_page(inventory.db, saved_only, query, initial, order, offset, limit)
         else:
             if inventory.db.execute('SELECT 1 FROM series WHERE id=?', (series_id,)).fetchone() is None:
                 raise ArchiveError('This series is no longer recorded in the library.')
@@ -100,6 +168,6 @@ def page(root, series_id=None, offset=0, limit=PAGE_SIZE, *, saved_only=False):
         else:
             for item in items:
                 item['selected'] = includes_episode(chosen, selected_episodes, series_id, item['id'])
-        return {'initialized': True, 'items': items,
-                'next_offset': offset + limit if len(rows) > limit else None,
+        return {**totals, 'initialized': True, 'items': items,
+                'next_offset': offset + limit if totals.get('matched', offset + len(rows)) > offset + limit else None,
                 'comic_selection': chosen}
