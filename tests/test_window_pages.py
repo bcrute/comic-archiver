@@ -534,6 +534,24 @@ class EpisodeLibraryTests(PagesCase):
         self.assertEqual(page.selection.checkState(), QtCore.Qt.CheckState.PartiallyChecked)
         self.assertEqual(self.actions.named('go'), [])
 
+    def test_expanding_a_mixed_search_result_never_replaces_the_episode_choice(self):
+        self.open('library')
+        page = self.pages.library
+        page.query.setText('sample')
+        page.refresh_view()
+        series = page.tree.topLevelItem(0).child(0)
+        series.setExpanded(True)
+        series.child(1).setCheckState(0, QtCore.Qt.CheckState.Unchecked)
+        page.clear.click()
+        page.refresh_view()
+        page.query.setText('series')
+        page.refresh_view()
+        series = page.tree.topLevelItem(0).child(0)
+        self.assertEqual(series.checkState(0), QtCore.Qt.CheckState.PartiallyChecked)
+        series.setExpanded(True)
+        self.assertEqual(len(self.actions.named('choose_comics')), 1)
+        self.assertEqual(series.checkState(0), QtCore.Qt.CheckState.PartiallyChecked)
+
     def test_refresh_restores_open_rows_and_the_current_episode(self):
         self.open('library')
         page = self.pages.library

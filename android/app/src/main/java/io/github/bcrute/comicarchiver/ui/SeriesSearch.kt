@@ -97,15 +97,25 @@ internal data class IndexedSeries(val item: LibrarySeriesUi) {
     val key = titleKey(title)
 }
 
+private fun compareCodePoints(a: String, b: String): Int {
+    var index = 0
+    while (index < a.length && index < b.length) {
+        val code = a.codePointAt(index)
+        val difference = code - b.codePointAt(index)
+        if (difference != 0) return difference
+        index += Character.charCount(code)
+    }
+    return a.length.compareTo(b.length)
+}
+
 internal fun matchingSeries(index: List<IndexedSeries>, criteria: Criteria): List<LibrarySeriesUi> {
     val filtered = index.filter {
         criteria.needle in it.title && (criteria.initial.isEmpty() || initialOf(it.key) == criteria.initial) &&
             (criteria.format == "All" || it.item.formatLabel == if (criteria.format == "Comics") "CBZ" else "EPUB")
     }
-    val unicode = android.icu.text.UTF16.StringComparator(true, false, 0)
     val byTitle = Comparator<IndexedSeries> { a, b ->
         // UTF-16 natural order puts supplementary characters before some BMP titles.
-        val compared = unicode.compare(a.key, b.key)
+        val compared = compareCodePoints(a.key, b.key)
         if (criteria.descending) -compared else compared
     }.thenBy { it.item.seriesId }.thenBy { it.item.folder }
     val order = if (criteria.sort == "Most saved") compareByDescending<IndexedSeries> { it.item.savedCount }.then(byTitle) else byTitle

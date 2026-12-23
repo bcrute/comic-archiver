@@ -135,7 +135,7 @@ class EpisodeLibrary:
         row.layout().setStretch(0, 1)
         box.addWidget(row)
         self.count = kit.label('', 'muted')
-        self.bulk_hint = kit.label(say('library.bulk_filtered'), 'muted')
+        self.bulk_hint = kit.label(say('library.bulk_filtered'), 'muted', wrap=False)
         self.clear = kit.button(say('library.clear_filters'), self.clear_filters)
         self.bulk_hint.hide()
         self.clear.setEnabled(False)
@@ -249,6 +249,10 @@ class EpisodeLibrary:
         data = item.data(0, self.role)
         if (not isinstance(data, dict) or 'selected' not in data
                 or not item.flags() & self.kit.q.QtCore.Qt.ItemFlag.ItemIsUserCheckable):
+            return
+        # Qt emits itemChanged for loading metadata and tooltips too. A mixed
+        # checkbox stays partial until the user deliberately chooses a state.
+        if item.checkState(0) == self.kit.q.QtCore.Qt.CheckState.PartiallyChecked:
             return
         chosen = item.checkState(0) == self.kit.q.QtCore.Qt.CheckState.Checked
         if chosen != data['selected'] or data.get('mixed'):
