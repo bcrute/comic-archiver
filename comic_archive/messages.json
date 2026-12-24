@@ -78,7 +78,6 @@
  "app.pause_saving_before_starting_sign_in": "Pause saving before starting sign-in again.",
  "app.pause_the_download_to_sign_out": "Pause the download to sign out.",
  "app.retry_sign_out": "Retry sign-out",
- "app.save": "Save",
  "app.saved_files_are_available_update_android": "Saved files are available. Update Android System WebView to sign in to this site.",
  "app.saved_files_could_not_be_loaded": "Saved files could not be loaded. Try Refresh files.",
  "app.saved_files_remain_available_update_android": "Saved files remain available. Update Android System WebView to sign in to this site.",

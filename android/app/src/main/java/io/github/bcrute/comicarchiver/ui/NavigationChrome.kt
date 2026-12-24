@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -28,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -83,10 +83,9 @@ internal fun SourcePicker(state: AppState, onSelect: (String) -> Unit, exporting
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 internal fun MainNavigation(tab: AppTab, onSelect: (AppTab) -> Unit) {
-    val largeText = LocalDensity.current.fontScale >= 1.5f
     // MainActivity already consumes system safeDrawing insets.
     NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0),
-        modifier = Modifier.semantics { testTagsAsResourceId = true }) {
+        modifier = Modifier.height(56.dp).semantics { testTagsAsResourceId = true }) {
         listOf(AppTab.SAVING, AppTab.LIBRARY, AppTab.SETTINGS).forEach { candidate ->
             val icon = when (candidate) {
                 AppTab.SAVING -> Icons.Default.PlayArrow
@@ -95,10 +94,7 @@ internal fun MainNavigation(tab: AppTab, onSelect: (AppTab) -> Unit) {
             }
             NavigationBarItem(selected = tab == candidate || tab.underSettings() && candidate == AppTab.SETTINGS,
                 onClick = { onSelect(candidate) },
-                icon = { Icon(icon, contentDescription = null) },
-                // Keep whole words at the user's font size. "Downloads" can
-                // otherwise strand its final letter under a fixed-width item.
-                label = { Text(if (largeText && candidate == AppTab.SAVING) say("app.save") else candidate.label, maxLines = 1) },
+                icon = { Icon(icon, contentDescription = candidate.label) },
                 modifier = Modifier.testTag("nav-${candidate.name.lowercase()}"))
         }
     }

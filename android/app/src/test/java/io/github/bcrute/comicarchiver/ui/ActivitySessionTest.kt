@@ -16,7 +16,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.lifecycle.Lifecycle
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -159,7 +158,7 @@ class ActivitySessionTest {
         compose.onNodeWithText("Fast").performScrollTo().assertIsSelected().assertIsNotEnabled()
         compose.onNodeWithText("Medium").performScrollTo().performClick()
         awaitState { app.controller.state.value.settings?.speed == "medium" && !app.controller.state.value.settingsBusy }
-        compose.onNode(hasText("Downloads") and hasClickAction()).performClick()
+        compose.onNodeWithTag("nav-saving").performClick()
         compose.onNodeWithTag("card-action-tapas").performScrollTo().performClick()
         awaitState { app.controller.state.value.download is DownloadState.Running }
         assertEquals(1, app.fake.count("go"))

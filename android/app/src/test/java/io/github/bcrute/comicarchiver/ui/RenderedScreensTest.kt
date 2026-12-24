@@ -758,7 +758,7 @@ class RenderedScreensTest {
         compose.onNodeWithText("Find saved series").performTextInput("Beta")
         compose.onNodeWithText("Filters").performClick()
         compose.onNodeWithText("Novels").performClick()
-        compose.onNode(hasText("Downloads") and hasClickAction()).performClick()
+        compose.onNodeWithTag("nav-saving").performClick()
         library()
         compose.onNodeWithText("1 of 3 series").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
@@ -1340,9 +1340,7 @@ class RenderedScreensTest {
 
     @Test
     @Config(qualifiers = "w360dp-h640dp")
-    // Legacy ShadowPaint measures character counts; overflow needs real font metrics.
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun largeTextNavigationKeepsWordsWholeAndCanReachAbout() {
+    fun largeTextNavigationKeepsAccessibleIconsAndCanReachAbout() {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 MaterialTheme {
@@ -1350,16 +1348,12 @@ class RenderedScreensTest {
                 }
             }
         }
-        val layouts = mutableListOf<TextLayoutResult>()
-        for (label in listOf("Save", "Library", "Settings"))
-            compose.onNodeWithText(label, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertTrue(layouts.size >= 3)
-        assertTrue("Tab text layouts: " + layouts.joinToString { "lines=${it.lineCount}, " +
-            "overflow=${it.didOverflowWidth}, size=${it.size}, paragraphWidth=${it.multiParagraph.width}, " +
-            "intrinsic=${it.multiParagraph.maxIntrinsicWidth}, constraints=${it.layoutInput.constraints}, " +
-            "lineBounds=${it.getLineLeft(0)}..${it.getLineRight(0)}, density=${it.layoutInput.density}" },
-            layouts.all(::fitsSingleLine))
+        for ((tag, name) in listOf("nav-saving" to "Downloads", "nav-library" to "Library", "nav-settings" to "Settings")) {
+            compose.onNodeWithTag(tag).assertIsDisplayed().assert(hasContentDescription(name)).assert(hasClickAction())
+            compose.onNode(hasTestTag(tag) and hasText(name)).assertDoesNotExist()
+            val bounds = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertTrue(bounds.bottom - bounds.top >= 48.dp && bounds.right - bounds.left >= 48.dp)
+        }
         about()
         compose.onNodeWithText("Sign out of Tapas").assertIsDisplayed()
         assertEquals(0, controller.goCalls)
@@ -1428,6 +1422,25 @@ class RenderedScreensTest {
             editor.top >= viewport.top && editor.bottom <= viewport.bottom)
     }
 
+    @Test fun portraitLibraryKeyboardHidesNavigationUntilDismissed() {
+        lateinit var view: View
+        compose.setContent {
+            val current = LocalView.current
+            SideEffect { view = current }
+            MaterialTheme { ComicArchiverAppRoot(controller, ExportPanelStateUi(ExportPhaseUi.NOT_PICKED), {}, {}, {}) }
+        }
+        episodes()
+        compose.onNodeWithTag("nav-library").assertIsSelected()
+        compose.onNodeWithText("Find series").performClick().performTextInput("Moon")
+        compose.runOnIdle { keyboardInsets(view, true) }
+        for (tag in listOf("nav-saving", "nav-library", "nav-settings")) compose.onNodeWithTag(tag).assertDoesNotExist()
+        compose.onNodeWithText("Moon").assertIsFocused().assertIsDisplayed()
+        compose.runOnIdle { keyboardInsets(view, false) }
+        compose.onNodeWithTag("nav-library").assertIsSelected().assertIsDisplayed()
+        compose.onNodeWithText("Moon").assertIsDisplayed()
+        assertEquals(0, controller.goCalls)
+    }
+
     @Test
     @Config(qualifiers = "w891dp-h411dp")
     fun landscapeKeyboardKeepsLargeTextSeriesSearchVisibleAndPreservesItsQuery() {
@@ -1453,13 +1466,14 @@ class RenderedScreensTest {
         }
         compose.onNodeWithText("Find saved series").performTextInput("CompactNoMatch")
         compose.onNodeWithText("CompactNoMatch").assertIsDisplayed()
+        compose.onNodeWithTag("nav-library").assertDoesNotExist()
         editorFitsViewport("Find saved series")
         compose.onNodeWithContentDescription("Clear search").assertIsDisplayed()
         compose.runOnIdle {
             keyboardInsets(view, false)
             viewportHeight.value = 411.dp
         }
-        compose.onNode(hasText("Library") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("nav-library").assertIsDisplayed()
         compose.onNodeWithText("Series").assertIsSelected()
         compose.onNodeWithText("CompactNoMatch").assertIsDisplayed()
         compose.onNodeWithContentDescription("Clear search").performClick()

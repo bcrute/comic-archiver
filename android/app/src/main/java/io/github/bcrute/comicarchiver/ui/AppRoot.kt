@@ -332,7 +332,8 @@ fun ComicArchiverAppRoot(
                     }
                 }
             }
-            if (!compactEditing) MainNavigation(tab) { selected ->
+            // Leave the space above the keyboard for Library results, even in portrait.
+            if (!compactEditing && !(tab == AppTab.LIBRARY && keyboardVisible)) MainNavigation(tab) { selected ->
                 switchingLibrary = false
                 if (tab.underSettings() && selected == AppTab.SETTINGS) settingsPage = "Overview"
                 tab = selected

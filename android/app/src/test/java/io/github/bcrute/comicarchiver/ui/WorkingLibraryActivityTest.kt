@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isPopup
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -56,7 +55,7 @@ class WorkingLibraryActivityTest {
         return ticket!!
     }
     private fun enterPreview() {
-        compose.onNode(hasText("Library") and hasClickAction()).performClick()
+        compose.onNodeWithTag("nav-library").performClick()
         compose.onNodeWithText("Switch library").performClick()
         compose.onNodeWithText("Manage libraries").assertIsDisplayed()
         val ticket = pickerTicket()
@@ -212,7 +211,7 @@ class WorkingLibraryActivityTest {
         await { !app.controller.state.value.siteBusy && !app.workingLibraries.state.value.loading }
         assertFalse(app.controller.state.value.workspaceReady)
         assertFalse(missing.missing.exists()); assertEquals(0, app.wire.count("prepare_workspace"))
-        compose.onNode(hasText("Library") and hasClickAction()).performClick()
+        compose.onNodeWithTag("nav-library").performClick()
         compose.onNodeWithText("Switch library").performClick()
         compose.onNodeWithText("Manage libraries").assertIsDisplayed()
         // Opening the list reads it again, and a choice made while it is still being read is
