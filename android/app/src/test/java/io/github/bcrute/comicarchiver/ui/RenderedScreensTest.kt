@@ -17,6 +17,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -690,6 +693,21 @@ class RenderedScreensTest {
         assertEquals("कि", normalizedTitle("कि"))
         val rows = listOf("B", "A").map { IndexedSeries(LibrarySeriesUi(it, "“Moon” River", "EPUB", 2, 1)) }
         assertEquals(listOf("A", "B"), matchingSeries(rows, Criteria("river", "M", "Title Z–A", "Novels")).map { it.seriesId })
+    }
+
+    @Test fun recordedSearchKeepsTheQueryAndEndsEditingOnlyOnDrag() {
+        controller.state.value = controller.state.value.copy(sites = listOf(SiteChoice("tapas", "Tapas", true)))
+        show()
+        episodes()
+        compose.onNodeWithText("Find series").performClick().performTextInput("Moon")
+        val rows = List(40) { EpisodeRow("$it", "Moon $it", "Saved", "EPUB", "Free", true) }
+        compose.runOnIdle { controller.state.value = controller.state.value.copy(episodes = mapOf(
+            "tapas" to EpisodeList(rows, loaded = true, eligible = 816, matched = rows.size))) }
+        compose.onNodeWithText("Moon").assertIsFocused()
+        compose.onNodeWithTag("episode-library-list").performTouchInput { swipeUp() }
+        compose.onNodeWithText("Moon").assertIsNotFocused().performClick().assertIsFocused()
+        compose.onNodeWithText("40 of 816 series").assertIsDisplayed()
+        assertEquals(0, controller.goCalls)
     }
 
     @Test fun recordedSearchOpensTheSiteBlocksBulkAndRestoresTheCollapsedView() {

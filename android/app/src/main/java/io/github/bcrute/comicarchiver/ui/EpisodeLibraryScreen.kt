@@ -127,7 +127,7 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
         }
     }
     Column(Modifier.fillMaxSize()) {
-        SeriesSearch(criteria, count, false, enabled = !changing) { next ->
+        SeriesSearch(criteria, count, false, scroll, enabled = !changing) { next ->
             session.change(next, providers)
             onSearch(next.query, next.initial, next.descending)
         }

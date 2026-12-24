@@ -200,7 +200,7 @@ private fun SeriesLibraryScreen(series: List<LibrarySeriesUi>, files: Map<String
         session.restore = null
     }
     Column(Modifier.fillMaxSize()) {
-        SeriesSearch(criteria, say("library.of_series", "size" to matches.size, "size2" to series.size), true) {
+        SeriesSearch(criteria, say("library.of_series", "size" to matches.size, "size2" to series.size), true, session.scroll) {
             session.change(it, opened)
         }
         LazyColumn(

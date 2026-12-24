@@ -2,12 +2,15 @@ package io.github.bcrute.comicarchiver.ui
 
 import android.icu.lang.UCharacter
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -131,8 +134,17 @@ private fun letterLabel(key: String) = if (key.isEmpty()) say("library.any_lette
     })
 
 @Composable
-internal fun SeriesSearch(criteria: Criteria, count: String, saved: Boolean, enabled: Boolean = true,
+internal fun SeriesSearch(criteria: Criteria, count: String, saved: Boolean, results: LazyListState,
+                          enabled: Boolean = true,
                           change: (Criteria) -> Unit) {
+    val focus = LocalFocusManager.current
+    var editing by remember { mutableStateOf(false) }
+    // Filtering also moves the list. Only a user drag should end editing.
+    LaunchedEffect(results, focus) {
+        results.interactionSource.interactions.collect { interaction ->
+            if (editing && interaction is DragInteraction.Start) focus.clearFocus()
+        }
+    }
     var menu by remember { mutableStateOf(false) }
     var letters by remember { mutableStateOf(false) }
     fun apply(next: Criteria) {
@@ -145,7 +157,8 @@ internal fun SeriesSearch(criteria: Criteria, count: String, saved: Boolean, ena
             OutlinedTextField(value = criteria.query, onValueChange = {
                 change(criteria.copy(query = it.substring(0, it.offsetByCodePoints(0, minOf(200, it.codePointCount(0, it.length))))))
             }, label = { Text(if (saved) say("library.find_saved_series") else say("library.find_series")) },
-                singleLine = true, enabled = enabled, modifier = Modifier.weight(1f),
+                singleLine = true, enabled = enabled,
+                modifier = Modifier.weight(1f).onFocusChanged { editing = it.isFocused },
                 trailingIcon = if (criteria.query.isEmpty()) null else ({
                     IconButton(enabled = enabled, onClick = { change(criteria.copy(query = "")) }) {
                         Icon(androidx.compose.material.icons.Icons.Default.Clear, contentDescription = say("library.clear_search"))
