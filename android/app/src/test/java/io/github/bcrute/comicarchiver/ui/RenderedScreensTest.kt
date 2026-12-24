@@ -693,7 +693,8 @@ class RenderedScreensTest {
     }
 
     @Test fun recordedSearchOpensTheSiteBlocksBulkAndRestoresTheCollapsedView() {
-        controller.state.value = controller.state.value.copy(sites = listOf(SiteChoice("tapas", "Tapas", true)))
+        controller.state.value = controller.state.value.copy(sites = listOf(SiteChoice("tapas", "Tapas", true)),
+            siteCards = listOf(SiteCard("tapas", "Tapas", "", "", "", "", emptyList(), bulk = "mixed")))
         show()
         episodes()
         compose.onNodeWithText("Find series").performTextInput("Moon")
@@ -701,10 +702,13 @@ class RenderedScreensTest {
             "tapas" to EpisodeList(listOf(EpisodeRow("481", "Moon", "Saved", "EPUB", "Free", true)),
                 loaded = true, eligible = 816, matched = 1))) }
         compose.onNodeWithText("1 of 816 series").assertIsDisplayed()
-        compose.onNodeWithTag("comics-toggle-all").assertIsNotEnabled()
+        compose.onNodeWithTag("comics-toggle-all").assertDoesNotExist()
+        compose.onNodeWithText("Clear filters to change all series.").assertExists()
         compose.onNodeWithTag("episodes-tapas/481").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Clear filters").performClick()
         compose.onNodeWithTag("episodes-tapas/481").assertDoesNotExist()
+        compose.onNodeWithTag("comics-toggle-all").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf(Triple(true, null, null)), controller.comicChanges)
         assertEquals(0, controller.goCalls)
     }
 

@@ -146,26 +146,29 @@ fun EpisodeLibraryScreen(sites: List<SiteChoice>, lists: Map<String, EpisodeList
                         Text(say("library.choose_what_to_download"), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                         OutlinedButton(onClick = onRefresh, enabled = !changing) { Text(say("library.refresh")) }
                     }
-                    val policies = sites.filter { it.enabled }.map { site ->
-                        val policy = bulkChoices[site.key]
-                        if (!policy.isNullOrEmpty()) policy else lists[site.key]?.takeIf { it.loaded && it.nextOffset == null && !it.failed }?.let {
-                            if (it.selectionExceptions.isNotEmpty() || it.rows.any { row -> row.mixed }) "mixed"
-                            else if (it.selectionDefault) "on" else "off"
+                    if (criteria.active) {
+                        Text(say("library.bulk_filtered"), style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        val policies = sites.filter { it.enabled }.map { site ->
+                            val policy = bulkChoices[site.key]
+                            if (!policy.isNullOrEmpty()) policy else lists[site.key]?.takeIf { it.loaded && it.nextOffset == null && !it.failed }?.let {
+                                if (it.selectionExceptions.isNotEmpty() || it.rows.any { row -> row.mixed }) "mixed"
+                                else if (it.selectionDefault) "on" else "off"
+                            }
                         }
+                        val ready = policies.isNotEmpty() && policies.none { it == null }
+                        val all = ready && policies.all { it == "on" }
+                        val none = ready && policies.all { it == "off" }
+                        val bulk = if (all) ToggleableState.On else if (none) ToggleableState.Off else ToggleableState.Indeterminate
+                        Row(Modifier.heightIn(min = 48.dp).testTag("comics-toggle-all").triStateToggleable(bulk, enabled = ready && !changing,
+                            role = Role.Checkbox, onClick = { onChooseComics(!all, null, null, null) }),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            TriStateCheckbox(state = bulk, onClick = null)
+                            Text(if (all) say("library.uncheck_all") else say("library.check_all"))
+                        }
+                        Text(say("library.check_a_series_or_episode_to"), style = MaterialTheme.typography.bodySmall)
                     }
-                    val ready = policies.isNotEmpty() && policies.none { it == null }
-                    val all = ready && policies.all { it == "on" }
-                    val none = ready && policies.all { it == "off" }
-                    val bulk = if (all) ToggleableState.On else if (none) ToggleableState.Off else ToggleableState.Indeterminate
-                    Row(Modifier.heightIn(min = 48.dp).testTag("comics-toggle-all").triStateToggleable(bulk, enabled = ready && !changing && !criteria.active,
-                        role = Role.Checkbox, onClick = { onChooseComics(!all, null, null, null) }),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        TriStateCheckbox(state = bulk, onClick = null)
-                        Text(if (all) say("library.uncheck_all") else say("library.check_all"))
-                    }
-                    if (criteria.active) Text(say("library.bulk_filtered"), style = MaterialTheme.typography.bodySmall)
-                    else Text(say("library.check_a_series_or_episode_to"), style = MaterialTheme.typography.bodySmall)
                     if (notice != null) Text(notice, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.testTag("comic-selection-notice"))
                     if (!criteria.active) Text(say("library.tap_a_series_to_see_its_episodes"), style = MaterialTheme.typography.bodySmall)
