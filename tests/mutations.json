@@ -8858,8 +8858,8 @@
  {
   "id": "phone-episode-list-drops-the-next-page",
   "source": "android/app/src/main/python/app_bridge.py",
-  "old": "return {\"items\": items, \"next_offset\": value[\"next_offset\"],",
-  "new": "return {\"items\": items, \"next_offset\": None,",
+  "old": "\"items\": items, \"next_offset\": value[\"next_offset\"],",
+  "new": "\"items\": items, \"next_offset\": None,",
   "test_file": "test_android_cards.py",
   "test": "test_a_long_list_is_read_a_page_at_a_time_and_only_its_first_page_says_it_is_empty"
  },
@@ -10058,8 +10058,8 @@
  {
   "id": "comic-checkbox-readback-race",
   "source": "comic_archive/window_library.py",
-  "old": "            if reload_tree:\n                self.reset(load_header=False)\n            self.refresh_checks(lambda: self.set_busy(False))",
-  "new": "            if reload_tree:\n                self.reset(load_header=False)\n            self.set_busy(False)\n            self.refresh_checks()",
+  "old": "            if reload_tree:\n                self.reset(load_header=False)\n                self.list_refresh_pending = True\n            self.refresh_checks(lambda: self.set_busy(False))",
+  "new": "            if reload_tree:\n                self.reset(load_header=False)\n                self.list_refresh_pending = True\n            self.set_busy(False)\n            self.refresh_checks()",
   "test_file": "test_window_pages.py",
   "test": "test_choices_stay_disabled_until_the_saved_checkmarks_are_read_back"
  },
@@ -12378,8 +12378,8 @@
  {
   "id": "left-out series shown in the Episodes listing",
   "source": "comic_archive/episode_index.py",
-  "old": "AND NOT left_out(s.id) GROUP BY s.id",
-  "new": "GROUP BY s.id",
+  "old": "if identity in excluded:\n            continue",
+  "new": "if identity in excluded:\n            pass",
   "test_file": "test_series_scope.py",
   "test": "test_a_left_out_series_is_not_checked_counted_or_listed_and_comes_back_with_free"
  },
